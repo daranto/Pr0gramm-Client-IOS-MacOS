@@ -20,6 +20,8 @@ enum ProfileNavigationTarget: Hashable {
 struct ProfileView: View {
     @Environment(AuthService.self) var authService
     @Environment(AppSettings.self) var settings
+    /// Switches the main tabs. `navigationService` below serves only the views opened from this tab.
+    @Environment(NavigationService.self) private var mainNavigationService
     @State private var showingLoginSheet = false
     @State private var showingCalendar = false
     @State private var showingInbox = false
@@ -97,7 +99,13 @@ struct ProfileView: View {
                     .environment(authService)
                     .environment(settings)
             }
-            .sheet(isPresented: $showingInbox) {
+            .onChange(of: mainNavigationService.isInboxRequested, initial: true) { _, isRequested in
+                guard isRequested else { return }
+                mainNavigationService.isInboxRequested = false
+                if authService.isLoggedIn { showingInbox = true }
+            }
+            // Not a sheet: swiping down on the text field of a conversation would drag the sheet away.
+            .fullScreenCover(isPresented: $showingInbox) {
                 InboxView(embedInNavigationStack: true)
                     .environment(settings)
                     .environment(authService)

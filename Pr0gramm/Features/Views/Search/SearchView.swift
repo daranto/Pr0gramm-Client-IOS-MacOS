@@ -385,6 +385,7 @@ struct SearchView: View {
                         Task { await performSearchLogic(isInitialSearch: true) }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
+                            .accessibilityLabel("Benis-Filter zurücksetzen")
                             .font(.system(size: 16))
                             .foregroundStyle(.secondary, .quaternary)
                     }
@@ -435,6 +436,7 @@ struct SearchView: View {
                         Task { await performSearchLogic(isInitialSearch: true) }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
+                            .accessibilityLabel("Benis-Filter zurücksetzen")
                             .font(.system(size: 16))
                             .foregroundStyle(.secondary, .quaternary)
                     }

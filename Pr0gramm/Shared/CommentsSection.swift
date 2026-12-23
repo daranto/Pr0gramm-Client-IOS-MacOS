@@ -17,6 +17,7 @@ struct CommentsSection: View {
     let onHighlightCompletedForCommentID: (Int) -> Void
     let onUpvoteComment: (Int) -> Void
     let onDownvoteComment: (Int) -> Void
+    var navigator: CommentNavigator? = nil
 
     // --- MODIFICATION START: Ein Strich pro Ebene in Akzentfarbe ---
     /// Pro Kommentar genau eine vertikale Linie in der App-Akzentfarbe.
@@ -102,11 +103,37 @@ struct CommentsSection: View {
                         }
                         .padding(.trailing, 8)
                         .padding(.bottom, 4)
+                        .background(navigator?.currentMatchID == flatItem.id ? Color.accentColor.opacity(0.18) : .clear)
+                        .modifier(TopLevelCommentTracking(item: flatItem, navigator: navigator))
                         .id(flatItem.id)
                      }
                  }
                  .padding(.vertical, 5)
+                 .onGeometryChange(for: Bool.self) { proxy in
+                     guard let viewport = proxy.bounds(of: .scrollView(axis: .vertical)) else { return false }
+                     return viewport.maxY > 120 && viewport.minY < proxy.size.height
+                 } action: { navigator?.areCommentsOnScreen = $0 }
              }
+        }
+    }
+}
+
+/// Reports when a main comment scrolls past the top edge.
+private struct TopLevelCommentTracking: ViewModifier {
+    let item: FlatCommentDisplayItem
+    let navigator: CommentNavigator?
+
+    func body(content: Content) -> some View {
+        if let navigator, item.level == 0 {
+            content.onGeometryChange(for: Bool.self) { proxy in
+                // `bounds` is the visible area in this row's coordinates.
+                guard let viewport = proxy.bounds(of: .scrollView(axis: .vertical)) else { return false }
+                return viewport.minY > -4
+            } action: { hasReachedTop in
+                navigator.topLevelComment(item.id, hasReachedTop: hasReachedTop)
+            }
+        } else {
+            content
         }
     }
 }

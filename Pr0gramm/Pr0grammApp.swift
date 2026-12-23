@@ -79,7 +79,7 @@ struct Pr0grammApp: App {
                 Pr0grammApp.logger.info("App entering background. Scheduling app refresh task if enabled.")
                 BackgroundNotificationManager.shared.scheduleAppRefresh()
             } else if newPhase == .active {
-                Pr0grammApp.logger.info("App became active. Updating notification badge, resetting BG fetch failure count, and clearing delivered notifications.")
+                Pr0grammApp.logger.info("App became active. Resetting BG fetch failure count, and clearing delivered notifications.")
                 
                 UserDefaults.standard.set(0, forKey: BackgroundNotificationManager.backgroundFetchFailureCountKey)
                 Pr0grammApp.logger.info("Reset background fetch failure count due to app becoming active.")
@@ -87,10 +87,8 @@ struct Pr0grammApp: App {
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
                 Pr0grammApp.logger.info("Removed all delivered notifications from Notification Center.")
                 
-                let currentTotal = authService.unreadInboxTotal
-                Task {
-                    await BackgroundNotificationManager.shared.appDidBecomeActiveOrInboxViewed(currentTotalUnread: currentTotal)
-                }
+                // The badge follows from the fresh counts that ScenePhaseObserver fetches now.
+                // Setting it here would bring back the count from before the app was left.
                 if appSettings.enableBackgroundFetchForNotifications {
                     BackgroundNotificationManager.shared.scheduleAppRefresh()
                     Pr0grammApp.logger.info("App active and background fetch enabled, ensuring task is scheduled.")
@@ -127,6 +125,11 @@ struct Pr0grammApp: App {
         Pr0grammApp.logger.debug("Handling incoming URL: \(url.absoluteString)")
         guard url.scheme == "pr0grammapp" else {
             Pr0grammApp.logger.warning("URL scheme is not 'pr0grammapp'. Ignoring.")
+            return
+        }
+
+        if url.host == "inbox" {
+            navigationService.requestInbox()
             return
         }
 
@@ -169,7 +172,7 @@ struct AppRootView: View {
     @State private var didPrepareInitialAppState = false
     @State private var isShowingWhatsNew = false
 
-    private let whatsNewContentVersion = 6
+    private let whatsNewContentVersion = 13
 
     private var currentAppVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -221,6 +224,9 @@ struct AppRootView: View {
         .onChange(of: scenePhase, initial: true) { oldPhase, newPhase in
             scenePhaseObserver.handleScenePhaseChange(newPhase: newPhase, oldPhase: oldPhase)
         }
+        .onChange(of: networkMonitor.isMetered, initial: true) { _, isMetered in
+            appSettings.isOnMeteredNetwork = isMetered
+        }
         .onChange(of: lastSeenWhatsNewContentVersion) { _, _ in
             guard didPrepareInitialAppState else { return }
             presentWhatsNewIfNeeded()
@@ -242,6 +248,54 @@ struct WhatsNewView: View {
     let onDone: () -> Void
 
     private let features: [WhatsNewFeature] = [
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "bubble.left.and.bubble.right.fill",
+            title: "Private Nachrichten im neuen Design",
+            description: "Moderner Chat mit Vorschau für verlinkte Posts, Nutzersuche und einem Knopf für neue Nachrichten."
+        ),
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "square.grid.2x2.fill",
+            title: "Widgets",
+            description: "Neu für Home- und Sperrbildschirm: die neuesten beliebten Posts (immer nur SFW) und deine ungelesenen Nachrichten."
+        ),
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "text.magnifyingglass",
+            title: "Schneller durch Kommentare",
+            description: "Springe per Knopf zum nächsten Hauptkommentar oder durchsuche die Kommentare nach Text und Nutzern."
+        ),
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "leaf.fill",
+            title: "Datensparmodus",
+            description: "In den Einstellungen wählbar: Videos laden erst beim Antippen, und die App lädt weniger im Voraus – nur bei mobilen Daten oder immer."
+        ),
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "rectangle.landscape.rotate",
+            title: "Videos im Querformat",
+            description: "Drehst du das iPhone, füllt das Video den ganzen Bildschirm. Tags und Kommentare erreichst du weiterhin durch Runterscrollen."
+        ),
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "arrow.uturn.backward.circle.fill",
+            title: "Beim letzten Post weiterschauen",
+            description: "In den Einstellungen kann jetzt aktiviert werden, dass die App beim Start den zuletzt im Feed angesehenen Post wieder öffnet."
+        ),
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "pin.circle.fill",
+            title: "Angepinnte Posts erkennen",
+            description: "Angepinnte Posts sind in der Postübersicht jetzt mit einem Pin-Symbol gekennzeichnet."
+        ),
+        WhatsNewFeature(
+            date: "23.12.2026",
+            iconName: "wrench.and.screwdriver.fill",
+            title: "Bugfixes",
+            description: "Diverse Fehler wurden behoben."
+        ),
         WhatsNewFeature(
             date: "05.09.2026",
             iconName: "at",
@@ -327,9 +381,7 @@ struct WhatsNewView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig", action: onDone)
-                }
+                SheetDoneButton(action: onDone)
             }
         }
     }
@@ -435,7 +487,26 @@ struct DeepLinkItemLoaderView: View {
     private let apiService = APIService()
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "DeepLinkItemLoaderView")
 
+    private var isShowingPost: Bool {
+        !isLoading && errorMessage == nil && !isFilterMismatch && fetchedItem != nil
+    }
+
     var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle("Post \(itemID)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    // The loaded post brings its own button.
+                    if !isShowingPost {
+                        SheetDoneButton { dismissSheet() }
+                    }
+                }
+        }
+        .tint(settings.accentColorChoice.swiftUIColor)
+    }
+
+    private var content: some View {
         Group {
             if isLoading {
                 ProgressView("Lade Post \(itemID)...")
@@ -465,29 +536,18 @@ struct DeepLinkItemLoaderView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .padding(.top)
-
-                    Button("Abbrechen") {
-                        dismissSheet()
-                    }
-                    .buttonStyle(.borderless)
                 }
                 .padding(30)
             } else if let item = fetchedItem {
-                NavigationStack {
-                    PagedDetailViewWrapperForItem(
-                        item: item,
-                        playerManager: playerManager,
-                        targetCommentID: targetCommentID,
-                        isPresentedInSheet: true
-                    )
-                    .environment(settings)
-                    .environment(authService)
-                    .environment(navigationService)
-                    .navigationTitle("Post \(item.id)")
-                    #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
-                }
+                PagedDetailViewWrapperForItem(
+                    item: item,
+                    playerManager: playerManager,
+                    targetCommentID: targetCommentID,
+                    isPresentedInSheet: true
+                )
+                .environment(settings)
+                .environment(authService)
+                .environment(navigationService)
             } else {
                 Text("Post nicht gefunden oder nicht für aktuelle Filter sichtbar.")
                     .onAppear {
@@ -495,7 +555,6 @@ struct DeepLinkItemLoaderView: View {
                     }
             }
         }
-        .tint(settings.accentColorChoice.swiftUIColor)
         .accentColor(settings.accentColorChoice.swiftUIColor)
         .task {
             playerManager.configure(settings: settings)

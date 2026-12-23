@@ -34,6 +34,7 @@ struct CommentView: View {
         let date = Date(timeIntervalSince1970: TimeInterval(comment.created))
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
+        formatter.locale = Locale(identifier: "de_DE")
         return formatter.localizedString(for: date, relativeTo: Date())
     }
 
@@ -71,6 +72,14 @@ struct CommentView: View {
         }
     }
 
+    private var headerAccessibilityLabel: String {
+        var parts = [comment.name ?? "User"]
+        if isOriginalPoster { parts.append("hat den Post hochgeladen") }
+        parts.append("\(score) Benis")
+        parts.append(relativeTime)
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -105,6 +114,10 @@ struct CommentView: View {
                     onToggleCollapse()
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(headerAccessibilityLabel)
+            .accessibilityValue(hasChildren ? (isCollapsed ? "Eingeklappt" : "Ausgeklappt") : "")
+            .accessibilityAddTraits(hasChildren ? .isButton : [])
 
             if !isCollapsed {
                 CommentTextView(attributedText: attributedCommentContent)

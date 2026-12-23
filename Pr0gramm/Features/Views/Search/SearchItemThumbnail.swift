@@ -10,7 +10,7 @@ struct SearchItemThumbnail: View, Equatable {
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "SearchItemThumbnail")
 
     static func == (lhs: SearchItemThumbnail, rhs: SearchItemThumbnail) -> Bool {
-        lhs.item.id == rhs.item.id && lhs.isSeen == rhs.isSeen
+        lhs.item.id == rhs.item.id && lhs.item.isPinned == rhs.item.isPinned && lhs.isSeen == rhs.isSeen
     }
 
     var body: some View {
@@ -33,5 +33,11 @@ struct SearchItemThumbnail: View, Equatable {
                     .padding(4)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if item.isPinned {
+                PinnedBadge()
+            }
+        }
+        .thumbnailAccessibility(for: item, isSeen: isSeen)
     }
 }

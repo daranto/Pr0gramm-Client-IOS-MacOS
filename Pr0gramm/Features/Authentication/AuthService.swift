@@ -40,12 +40,15 @@ final class AuthService {
                 Task { await fetchBlockedTags() }
             } else {
                 stopUnreadCountSyncTimer()
-                unreadCommentCount = 0
-                unreadMentionCount = 0
-                unreadSystemNotificationCount = 0
-                unreadFollowCount = 0
-                unreadPrivateMessageCount = 0
-                unreadInboxTotal = 0
+                resetUnreadCounts()
+                if oldValue {
+                    Task {
+                        await publishUnreadTotal()
+                        WidgetSharedState.setUnreadCount(nil)
+                    }
+                } else {
+                    WidgetSharedState.setUnreadCount(nil)
+                }
                 followedUsers = []
                 subscribedUsernames = []
                 blockedUsers = []
@@ -76,12 +79,16 @@ final class AuthService {
     
     private(set) var userCollections: [ApiCollection] = []
     
-    private(set) var unreadInboxTotal: Int = 0
-    private(set) var unreadCommentCount: Int = 0
-    private(set) var unreadMentionCount: Int = 0
-    private(set) var unreadSystemNotificationCount: Int = 0
-    private(set) var unreadFollowCount: Int = 0
-    private(set) var unreadPrivateMessageCount: Int = 0
+    private(set) var unreadCounts = InboxUnreadCounts.none
+    var unreadInboxTotal: Int { unreadCounts.total }
+    /// Comments and mentions share one tab in the inbox.
+    var unreadCommentCount: Int { unreadCounts.comments + unreadCounts.mentions }
+    var unreadSystemNotificationCount: Int { unreadCounts.notifications }
+    var unreadFollowCount: Int { unreadCounts.follows }
+    var unreadPrivateMessageCount: Int { unreadCounts.privateMessages }
+    /// Numbers the sync requests, so that a slow older response cannot overwrite a newer one.
+    private var lastUnreadCountRequestID = 0
+    private var lastAppliedUnreadCountRequestID = 0
     
     var followedUsers: [FollowListItem] = []
     var subscribedUsernames: Set<String> = []
@@ -126,45 +133,15 @@ final class AuthService {
     #endif
 
     /// Fetches unread counts. Designed for background tasks; throws errors instead of logging out.
+    /// The caller updates the app badge, because it first compares the count with the last notified one.
     func fetchUnreadCountsForBackgroundTask() async throws {
         guard isLoggedIn else {
             AuthService.logger.trace("Skipping unread count fetch (BG Task): User not logged in.")
-            await MainActor.run {
-                if self.unreadInboxTotal != 0 {
-                    self.unreadCommentCount = 0; self.unreadMentionCount = 0; self.unreadSystemNotificationCount = 0
-                    self.unreadFollowCount = 0; self.unreadPrivateMessageCount = 0; self.unreadInboxTotal = 0
-                }
-            }
+            resetUnreadCounts()
             return
         }
-        AuthService.logger.info("Fetching unread inbox counts (for Background Task)...")
         do {
-            let syncResponse = try await apiService.syncUser(offset: 0)
-            
-            var newTotal = 0
-            var comments = 0; var mentions = 0; var messages = 0; var notifications = 0; var follows = 0
-
-            if let inboxData = syncResponse.inbox {
-                comments = inboxData.comments ?? 0; mentions = inboxData.mentions ?? 0
-                messages = inboxData.messages ?? 0; notifications = inboxData.notifications ?? 0
-                follows = inboxData.follows ?? 0
-                newTotal = comments + mentions + messages + notifications + follows
-            }
-            
-            if self.userNonce == nil, let nonceFromSync = syncResponse.likeNonce {
-                await MainActor.run { self.userNonce = nonceFromSync }
-                 AuthService.logger.info("Updated userNonce from sync (BG Task): <redacted>")
-            }
-
-            await MainActor.run {
-                self.unreadCommentCount = comments + mentions
-                self.unreadMentionCount = mentions
-                self.unreadPrivateMessageCount = messages
-                self.unreadSystemNotificationCount = notifications
-                self.unreadFollowCount = follows
-                self.unreadInboxTotal = newTotal
-            }
-            AuthService.logger.info("Unread inbox counts updated (BG Task). Total: \(newTotal)")
+            try await syncUnreadCounts()
         } catch {
             AuthService.logger.error("Failed to fetch unread counts (BG Task): \(error.localizedDescription)")
             throw error
@@ -174,53 +151,73 @@ final class AuthService {
     func fetchUnreadCounts() async {
         guard isLoggedIn else {
             AuthService.logger.trace("Skipping unread count fetch: User not logged in (isLoggedIn is false).")
-            if unreadInboxTotal != 0 {
-                await MainActor.run {
-                    unreadCommentCount = 0; unreadMentionCount = 0; unreadSystemNotificationCount = 0
-                    unreadFollowCount = 0; unreadPrivateMessageCount = 0; unreadInboxTotal = 0
-                }
-            }
+            resetUnreadCounts()
             return
         }
-        AuthService.logger.info("Fetching unread inbox counts (Foreground)...")
         do {
-            let syncResponse = try await apiService.syncUser(offset: 0)
-            
-            var newTotal = 0
-            var comments = 0; var mentions = 0; var messages = 0; var notifications = 0; var follows = 0
-
-            if let inboxData = syncResponse.inbox {
-                comments = inboxData.comments ?? 0; mentions = inboxData.mentions ?? 0
-                messages = inboxData.messages ?? 0; notifications = inboxData.notifications ?? 0
-                follows = inboxData.follows ?? 0
-                newTotal = comments + mentions + messages + notifications + follows
-            }
-            
-            if self.userNonce == nil, let nonceFromSync = syncResponse.likeNonce {
-                await MainActor.run { self.userNonce = nonceFromSync }
-                 AuthService.logger.info("Updated userNonce from sync (Foreground): <redacted>")
-            }
-
-            await MainActor.run {
-                self.unreadCommentCount = comments + mentions
-                self.unreadMentionCount = mentions
-                self.unreadPrivateMessageCount = messages
-                self.unreadSystemNotificationCount = notifications
-                self.unreadFollowCount = follows
-                self.unreadInboxTotal = newTotal
-            }
-            AuthService.logger.info("Unread inbox counts updated (Foreground). Total: \(newTotal)")
-
+            try await syncUnreadCounts()
+            await publishUnreadTotal()
         } catch {
             AuthService.logger.error("Failed to fetch unread counts (Foreground): \(error.localizedDescription)")
-            if let urlError = error as? URLError, urlError.code == .userAuthenticationRequired {
-                await MainActor.run {
-                    unreadCommentCount = 0; unreadMentionCount = 0; unreadSystemNotificationCount = 0
-                    unreadFollowCount = 0; unreadPrivateMessageCount = 0; unreadInboxTotal = 0
-                }
+            if isAuthenticationRequired(error) {
+                resetUnreadCounts()
                 await logout()
             }
         }
+    }
+
+    /// Call this after the server has delivered inbox messages to the screen.
+    /// Delivering them usually marks them as read. If the server still counts unread messages of
+    /// this kind afterwards, the shown ones are reported as read explicitly.
+    func inboxMessagesWereShown(_ receipts: [InboxReadReceipt], remainingUnread: (InboxUnreadCounts) -> Int) async {
+        await fetchUnreadCounts()
+        guard remainingUnread(unreadCounts) > 0, !receipts.isEmpty, let nonce = userNonce else { return }
+
+        AuthService.logger.info("Server still reports unread messages. Marking \(receipts.count) shown message(s) as read.")
+        do {
+            for receipt in receipts {
+                try Task.checkCancellation()
+                try await apiService.markInboxMessageAsRead(receipt, nonce: nonce)
+            }
+        } catch {
+            AuthService.logger.error("Failed to mark inbox messages as read: \(error.localizedDescription)")
+        }
+        await fetchUnreadCounts()
+    }
+
+    private func syncUnreadCounts() async throws {
+        lastUnreadCountRequestID += 1
+        let requestID = lastUnreadCountRequestID
+
+        let syncResponse = try await apiService.syncUser(offset: 0)
+
+        if userNonce == nil, let nonceFromSync = syncResponse.likeNonce {
+            userNonce = nonceFromSync
+            AuthService.logger.info("Updated userNonce from sync: <redacted>")
+        }
+        guard requestID > lastAppliedUnreadCountRequestID, isLoggedIn else {
+            AuthService.logger.debug("Ignoring outdated unread counts.")
+            return
+        }
+        lastAppliedUnreadCountRequestID = requestID
+        unreadCounts = InboxUnreadCounts(syncResponse.inbox)
+        AuthService.logger.info("Unread inbox counts updated. Total: \(self.unreadInboxTotal)")
+    }
+
+    private func resetUnreadCounts() {
+        // Responses still on their way belong to the previous state.
+        lastAppliedUnreadCountRequestID = lastUnreadCountRequestID
+        if unreadCounts != .none {
+            unreadCounts = .none
+        }
+    }
+
+    /// Brings the app icon in line with the counters shown inside the app.
+    private func publishUnreadTotal() async {
+        // In the background, only the refresh task may touch the badge: it compares the new count
+        // with the last notified one to decide whether to send a notification.
+        guard UIApplication.shared.applicationState != .background else { return }
+        await BackgroundNotificationManager.shared.appDidBecomeActiveOrInboxViewed(currentTotalUnread: unreadInboxTotal)
     }
 
 
@@ -268,12 +265,7 @@ final class AuthService {
             self.votedCommentStates = [:]; self.isVotingComment = [:]
             self.votedTagStates = [:]; self.isVotingTag = [:]
             self.userCollections = []
-            self.unreadCommentCount = 0
-            self.unreadMentionCount = 0
-            self.unreadSystemNotificationCount = 0
-            self.unreadFollowCount = 0
-            self.unreadPrivateMessageCount = 0
-            self.unreadInboxTotal = 0
+            self.resetUnreadCounts()
             self.followedUsers = []
             self.subscribedUsernames = []
             AuthService.logger.debug("Resetting user-specific states for login.")
@@ -418,12 +410,7 @@ final class AuthService {
         AuthService.logger.info("Checking initial login status...")
         await MainActor.run {
             isLoading = true; self.userNonce = nil; self.favoritedItemIDs = []
-            self.unreadCommentCount = 0
-            self.unreadMentionCount = 0
-            self.unreadSystemNotificationCount = 0
-            self.unreadFollowCount = 0
-            self.unreadPrivateMessageCount = 0
-            self.unreadInboxTotal = 0
+            self.resetUnreadCounts()
             self.followedUsers = []
             self.subscribedUsernames = []
         }

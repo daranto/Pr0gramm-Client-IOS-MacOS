@@ -77,6 +77,14 @@ enum Mark: Int, Codable, CaseIterable, Identifiable {
         case .unbekannt:            return .secondary
         }
     }
+
+    /// Whether text on `displayColor` has to be dark to stay readable.
+    var hasLightColor: Bool {
+        switch self {
+        case .schwuchtel, .mittelaltschwuchtel, .ehemaligerModerator, .systemBot, .ehemaligerHelfer: true
+        default: false
+        }
+    }
 }
 
 /// Helper extension to create a SwiftUI `Color` from a hex integer (e.g., 0xFF0000 for red).

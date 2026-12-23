@@ -93,14 +93,11 @@ struct AllTagsSheetView: View {
                             onShowAddTagSheet() // Ruft die Callback-Funktion auf
                         } label: {
                             Image(systemName: "plus.circle.fill")
+                                .accessibilityLabel("Tags hinzufügen")
                         }
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") {
-                        dismiss()
-                    }
-                }
+                SheetDoneButton { dismiss() }
             }
         }
     }
@@ -133,6 +130,7 @@ fileprivate struct SheetVotableTagView: View {
                         .foregroundColor(currentVote == -1 ? .red : .secondary)
                 }
                 .buttonStyle(.plain)
+                .voteAccessibility("Tag \(tag.tag) schlechter bewerten", isActive: currentVote == -1)
                 .disabled(isVoting)
             }
 
@@ -169,6 +167,7 @@ fileprivate struct SheetVotableTagView: View {
                         .foregroundColor(currentVote == 1 ? .green : .secondary)
                 }
                 .buttonStyle(.plain)
+                .voteAccessibility("Tag \(tag.tag) besser bewerten", isActive: currentVote == 1)
                 .disabled(isVoting)
             }
         }

@@ -123,6 +123,7 @@ struct PagedDetailView: View {
     @Environment(AuthService.self) var authService
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "PagedDetailView")
 
@@ -160,6 +161,7 @@ struct PagedDetailView: View {
     let navigationContextTitle: String?
     let onTagTappedInSheetCallback: ((String) -> Void)?
     let isPresentedInSheet: Bool // Neue Eigenschaft
+    let onItemShown: ((Item) -> Void)? // Called once the pager has settled on an item
 
     let commentMaxDepth: Int = .max // Unbegrenzt: keine Begrenzung der Kommentar-Tiefe
     let preloadThreshold = 5
@@ -176,7 +178,8 @@ struct PagedDetailView: View {
         navigationContextTitle: String? = nil,
         initialTargetCommentID: Int? = nil,
         onTagTappedInSheetCallback: ((String) -> Void)? = nil,
-        isPresentedInSheet: Bool = false // Neuer Initializer-Parameter
+        isPresentedInSheet: Bool = false, // Neuer Initializer-Parameter
+        onItemShown: ((Item) -> Void)? = nil
     ) {
         self._items = items
         self._selectedIndex = State(initialValue: selectedIndex)
@@ -186,6 +189,7 @@ struct PagedDetailView: View {
         self._currentItemTargetCommentID = State(initialValue: initialTargetCommentID)
         self.onTagTappedInSheetCallback = onTagTappedInSheetCallback
         self.isPresentedInSheet = isPresentedInSheet // Zuweisen
+        self.onItemShown = onItemShown
 
         if selectedIndex >= 0 && selectedIndex < items.wrappedValue.count {
             self._previouslySelectedItemForMarking = State(initialValue: items.wrappedValue[selectedIndex])
@@ -282,19 +286,57 @@ struct PagedDetailView: View {
         resumeAfterSceneActivationIfNeeded()
     }
     
-    private var tabViewPages: some View {
-        ForEach(items.indices, id: \.self) { index in
-             tabViewPage(for: index)
-                .tag(index)
+    /// Bridges the selection to the scroll position. Ignores `nil` and stale indices,
+    /// which the scroll view can report while its content changes.
+    private var scrolledIndex: Binding<Int?> {
+        Binding(
+            get: { selectedIndex },
+            set: { newIndex in
+                guard let newIndex, newIndex != selectedIndex, items.indices.contains(newIndex) else { return }
+                selectedIndex = newIndex
+            }
+        )
+    }
+
+    /// A paging `TabView` rebuilds its pages whenever `items` grows. That aborts a running
+    /// swipe between two pages and leaves a second player view on top of the current one.
+    /// A lazy stack keeps existing pages untouched when items are appended.
+    private var pager: some View {
+        GeometryReader { geometry in
+            let insets = geometry.safeAreaInsets
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(items.indices, id: \.self) { index in
+                        tabViewPage(for: index)
+                            .safeAreaPadding(.leading, insets.leading)
+                            .safeAreaPadding(.trailing, insets.trailing)
+                            .frame(
+                                width: geometry.size.width + insets.leading + insets.trailing,
+                                height: geometry.size.height
+                            )
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: scrolledIndex)
+            .scrollIndicators(.hidden)
+            // Pages span the full width, so that neighbours never show beside the notch.
+            .ignoresSafeArea(.container, edges: .horizontal)
         }
+    }
+
+    /// A video fills the screen on an iPhone in landscape. Sheets keep their bar with the close button.
+    private var hidesBarsForLandscapeVideo: Bool {
+        verticalSizeClass == .compact
+            && !isPresentedInSheet
+            && items.indices.contains(selectedIndex)
+            && items[selectedIndex].isVideo
     }
 
     @ViewBuilder
     private var tabViewContent: some View {
-        TabView(selection: $selectedIndex) {
-            tabViewPages
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        pager
         .navigationTitle(displayedNavigationTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -304,13 +346,13 @@ struct PagedDetailView: View {
                  if selectedIndex >= 0 && selectedIndex < items.count && settings.seenItemIDs.contains(items[selectedIndex].id) {
                      Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor).font(.body)
                  }
-                 if isPresentedInSheet {
-                     Button("Fertig") {
-                         dismiss()
-                     }
-                 }
+             }
+             if isPresentedInSheet {
+                 SheetDoneButton { dismiss() }
              }
         }
+        .toolbar(hidesBarsForLandscapeVideo ? .hidden : .automatic, for: .navigationBar, .tabBar)
+        .persistentSystemOverlays(hidesBarsForLandscapeVideo ? .hidden : .automatic)
         .toolbarBackground(Material.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(colorScheme, for: .navigationBar)
@@ -562,6 +604,7 @@ struct PagedDetailView: View {
              return
          }
          let currentItem = items[newValue]
+         onItemShown?(currentItem)
 
          await loadInfoIfNeededAndPrepareHierarchy(for: currentItem)
 
@@ -573,6 +616,8 @@ struct PagedDetailView: View {
              let prevIndex = newValue - 1
              if prevIndex >= 0 { await self.loadInfoIfNeededAndPrepareHierarchy(for: self.items[prevIndex]) }
          }
+
+         guard !settings.isDataSaverActive else { return }
 
          var urlsToPrefetch: [URL] = []
          let startIndex = max(0, newValue - prefetchLookahead)
@@ -1008,15 +1053,8 @@ struct LinkedItemPreviewWrapperView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            LinkedItemPreviewView(itemID: itemID, targetCommentID: targetCommentID)
-                .environment(settings).environment(authService)
-                .navigationTitle("Vorschau")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-        }
-        .tint(settings.accentColorChoice.swiftUIColor)
+        LinkedItemPreviewView(itemID: itemID, targetCommentID: targetCommentID)
+            .environment(settings).environment(authService)
     }
 }
 

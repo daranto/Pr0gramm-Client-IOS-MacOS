@@ -50,6 +50,12 @@ enum BackgroundFetchInterval: Int, CaseIterable, Identifiable {
     }
 }
 
+/// The post last shown in the main feed, together with the feed it was opened from.
+struct LastViewedPost: Codable {
+    let id: Int
+    let feedType: Int
+}
+
 enum FeedType: Int, CaseIterable, Identifiable {
     case new = 0
     case promoted = 1
@@ -197,6 +203,9 @@ final class AppSettings {
     private static let forcePhoneLayoutOnPadAndMacKey = "forcePhoneLayoutOnPadAndMac_v1" // Neuer Key
     private static let excludedTagsKey = "excludedTags_v1" // Neue Key für ausgeschlossene Tags
     private static let disableAppSwitcherPreviewKey = "disableAppSwitcherPreview_v1"
+    private static let resumeLastPostOnLaunchKey = "resumeLastPostOnLaunch_v1"
+    private static let dataSaverModeKey = "dataSaverMode_v1"
+    private static let lastViewedPostKey = "lastViewedPost_v1"
     private var keyValueStoreChangeObserver: NSObjectProtocol?
 
     var isVideoMuted: Bool { didSet { UserDefaults.standard.set(isVideoMuted, forKey: Self.isVideoMutedPreferenceKey) } }
@@ -361,6 +370,39 @@ final class AppSettings {
                 Self.logger.info("Disable app switcher preview setting changed to: \(self.disableAppSwitcherPreview)")
             }
         }
+    }
+
+    var dataSaverMode: DataSaverMode {
+        didSet { UserDefaults.standard.set(dataSaverMode.rawValue, forKey: Self.dataSaverModeKey) }
+    }
+
+    /// Mirrors `NetworkMonitor`: cellular data, a personal hotspot, or low data mode.
+    var isOnMeteredNetwork = false
+
+    /// While active, videos load only on demand and upcoming images are not prefetched.
+    var isDataSaverActive: Bool { dataSaverMode.isActive(onMeteredNetwork: isOnMeteredNetwork) }
+
+    /// Öffnet beim App-Start den zuletzt im Feed angesehenen Post
+    var resumeLastPostOnLaunch: Bool {
+        didSet {
+            guard oldValue != resumeLastPostOnLaunch else { return }
+            UserDefaults.standard.set(resumeLastPostOnLaunch, forKey: Self.resumeLastPostOnLaunchKey)
+            if !resumeLastPostOnLaunch {
+                UserDefaults.standard.removeObject(forKey: Self.lastViewedPostKey)
+                postToResume = nil
+            }
+            Self.logger.info("Resume last post on launch setting changed to: \(self.resumeLastPostOnLaunch)")
+        }
+    }
+
+    /// The post to reopen after this launch. Feed views set it to nil once it has been handled.
+    @ObservationIgnored var postToResume: LastViewedPost?
+
+    /// Remembers the post currently shown in the feed (only while the setting is enabled).
+    func recordLastViewedPost(id: Int) {
+        guard resumeLastPostOnLaunch,
+              let data = try? JSONEncoder().encode(LastViewedPost(id: id, feedType: feedType.rawValue)) else { return }
+        UserDefaults.standard.set(data, forKey: Self.lastViewedPostKey)
     }
 
     // Neue Einstellung für das Layout
@@ -565,6 +607,12 @@ final class AppSettings {
         self.backgroundFetchInterval = BackgroundFetchInterval(rawValue: initialRawFetchInterval) ?? .minutes60
         self.forcePhoneLayoutOnPadAndMac = UserDefaults.standard.bool(forKey: Self.forcePhoneLayoutOnPadAndMacKey)
         self.disableAppSwitcherPreview = UserDefaults.standard.bool(forKey: Self.disableAppSwitcherPreviewKey)
+        self.dataSaverMode = DataSaverMode(rawValue: UserDefaults.standard.integer(forKey: Self.dataSaverModeKey)) ?? .off
+        let shouldResumeLastPost = UserDefaults.standard.bool(forKey: Self.resumeLastPostOnLaunchKey)
+        self.resumeLastPostOnLaunch = shouldResumeLastPost
+        if shouldResumeLastPost, let data = UserDefaults.standard.data(forKey: Self.lastViewedPostKey) {
+            self.postToResume = try? JSONDecoder().decode(LastViewedPost.self, from: data)
+        }
 
         // Load excluded tags - iCloud ist die primäre Datenquelle
         // Wir laden NICHT von UserDefaults beim Start, sondern warten auf iCloud
