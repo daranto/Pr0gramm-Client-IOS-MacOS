@@ -131,6 +131,18 @@ struct SettingsView: View {
 
 
                 Section {
+                    Toggle("Letzten Post beim Start öffnen", isOn: $settings.resumeLastPostOnLaunch)
+                        .font(UIConstants.bodyFont)
+                        .tint(settings.accentColorChoice.swiftUIColor)
+                } header: {
+                    Text("App-Start")
+                } footer: {
+                    Text("Öffnet beim Start der App den zuletzt im Feed angesehenen Post, sodass du von dort aus weiterschauen kannst.")
+                        .font(UIConstants.footnoteFont)
+                }
+                .headerProminence(UIConstants.isRunningOnMac ? .increased : .standard)
+
+                Section {
                     Toggle("Videos stumm starten", isOn: $settings.isVideoMuted)
                         .font(UIConstants.bodyFont)
                         .tint(settings.accentColorChoice.swiftUIColor)
@@ -151,6 +163,21 @@ struct SettingsView: View {
                 }
                 .headerProminence(UIConstants.isRunningOnMac ? .increased : .standard)
                 
+                Section {
+                    Picker("Datensparmodus", selection: $settings.dataSaverMode) {
+                        ForEach(DataSaverMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .font(UIConstants.bodyFont)
+                } header: {
+                    Text("Daten sparen")
+                } footer: {
+                    Text("Videos laden erst, wenn du sie antippst, und die App lädt weniger im Voraus. „Bei mobilen Daten“ gilt auch für persönliche Hotspots und den iOS-Datensparmodus.")
+                        .font(UIConstants.footnoteFont)
+                }
+                .headerProminence(UIConstants.isRunningOnMac ? .increased : .standard)
+
                 Section {
                     Toggle("Hintergrundaktualisierung für Nachrichten", isOn: $settings.enableBackgroundFetchForNotifications)
                         .font(UIConstants.bodyFont)

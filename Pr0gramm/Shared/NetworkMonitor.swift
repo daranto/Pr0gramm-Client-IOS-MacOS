@@ -12,6 +12,8 @@ final class NetworkMonitor {
     private var hasStarted = false
 
     var isConnected = true
+    /// Cellular data, a personal hotspot, or low data mode.
+    var isMetered = false
 
     func start() {
         guard !hasStarted else { return }
@@ -19,12 +21,14 @@ final class NetworkMonitor {
 
         monitor.pathUpdateHandler = { [weak self] path in
             let isConnected = path.status == .satisfied
+            let isMetered = path.isExpensive || path.isConstrained
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.isConnected != isConnected {
                     Self.logger.info("Network connectivity changed. Connected: \(isConnected)")
                 }
                 self.isConnected = isConnected
+                self.isMetered = isMetered
             }
         }
         monitor.start(queue: monitorQueue)

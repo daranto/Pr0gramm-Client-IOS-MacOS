@@ -31,6 +31,12 @@ struct Item: Codable, Identifiable, Hashable {
 
     // MARK: - Computed Properties
 
+    /// Pinned posts have no dedicated API field. Like the website, detect them by their
+    /// artificially high `promoted` value, which keeps them at the top of the feed.
+    var isPinned: Bool {
+        (promoted ?? 0) > 1_000_000_000
+    }
+
     /// Checks if the item represents a video based on its file extension.
     var isVideo: Bool {
         // Note: WEBM is not natively supported by AVPlayer on iOS. Handling might be needed.

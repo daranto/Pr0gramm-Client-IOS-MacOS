@@ -1,1078 +1,442 @@
 // Pr0gramm/Pr0gramm/Features/Views/Inbox/InboxView.swift
-// --- START OF COMPLETE FILE ---
 
 import SwiftUI
 import os
-import Kingfisher
-
-struct ItemNavigationValue: Hashable, Identifiable {
-    let item: Item
-    let targetCommentID: Int?
-    var id: Int { item.id }
-}
-
-struct ConversationNavigationValue: Hashable, Identifiable {
-    let conversationPartnerName: String
-    var id: String { conversationPartnerName }
-}
-
-struct ProfileNavigationValue: Hashable, Identifiable {
-    let username: String
-    var id: String { username }
-}
-
-
-enum InboxViewMessageType: Int, CaseIterable, Identifiable {
-    case comments = 1
-    case stelzes = 4
-    case notifications = 2
-    case privateMessages = 3
-
-
-    var id: Int { self.rawValue }
-
-    var baseDisplayName: String {
-        switch self {
-        case .comments: return "Kommentare"
-        case .stelzes: return "Stelzes"
-        case .notifications: return "System"
-        case .privateMessages: return "Privat"
-        }
-    }
-    
-    @MainActor
-    func displayNameForPicker(authService: AuthService) -> String {
-        let count = self.unreadCount(from: authService)
-        if count > 0 {
-            return "\(baseDisplayName) (\(count))"
-        }
-        return baseDisplayName
-    }
-    
-    var apiTypeStringForFilter: String? {
-        switch self {
-        case .comments: return "comment"
-        case .stelzes: return "follow"
-        case .notifications: return "notification"
-        case .privateMessages: return nil
-        }
-    }
-    
-    @MainActor
-    func unreadCount(from authService: AuthService) -> Int {
-        switch self {
-        case .comments:
-            return authService.unreadCommentCount
-        case .stelzes:
-            return authService.unreadFollowCount
-        case .notifications:
-            return authService.unreadSystemNotificationCount
-        case .privateMessages:
-            return authService.unreadPrivateMessageCount
-        }
-    }
-}
-
 
 struct InboxView: View {
-    @Environment(AppSettings.self) var settings
-    @Environment(AuthService.self) var authService
-    @Environment(NavigationService.self) var navigationService
-    
-    @State var messages: [InboxMessage] = []
+    @Environment(AppSettings.self) private var settings
+    @Environment(AuthService.self) private var authService
+
+    @State private var selectedMessageType: InboxViewMessageType = .comments
+
+    @State private var messages: [InboxMessage] = []
     @State private var errorMessage: String?
     @State private var isLoading = false
     @State private var canLoadMore = true
     @State private var isLoadingMore = false
 
-    @State private var targetCommentIDForNavigation: Int? = nil
-    @State private var isLoadingNavigationTarget: Bool = false
-    @State private var navigationTargetId: Int? = nil
+    @Environment(\.dismiss) private var dismiss
 
-    @State private var previewLinkTargetFromMessage: PreviewLinkTarget? = nil
-    @State private var selectedSystemNotification: InboxMessage? = nil
+    @State private var conversations: [InboxConversation] = []
+    @State private var isLoadingConversations = false
+    @State private var conversationsError: String?
+
+    /// The list that is on screen. Coming back from a post must not throw it away.
+    @State private var loadedList: ListKey?
+
+    @State private var navigationTargetId: Int?
+    @State private var previewLinkTargetFromMessage: PreviewLinkTarget?
+    @State private var selectedSystemNotification: InboxMessage?
+    @State private var itemNavigationValue: ItemNavigationValue?
+    @State private var conversationNavigationValue: ConversationNavigationValue?
+    @State private var profileNavigationValue: ProfileNavigationValue?
+    @State private var isAskingForRecipient = false
+    @State private var newRecipientName = ""
 
     @State private var playerManager = VideoPlayerManager()
 
-    @State private var selectedMessageType: InboxViewMessageType = .comments
-    
-    @State private var conversations: [InboxConversation] = []
-    @State private var isLoadingConversations = false
-    @State private var conversationsError: String? = nil
-
-
     private let apiService = APIService()
-    fileprivate static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "InboxView")
-    
-    @State private var itemNavigationValue: ItemNavigationValue? = nil
-    @State private var conversationNavigationValue: ConversationNavigationValue? = nil
-    @State private var profileNavigationValue: ProfileNavigationValue? = nil
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "InboxView")
+    private static let maxReadReceipts = 50
 
-    @State private var currentRefreshTask: Task<Void, Never>? = nil
-    @State private var currentLoadMoreTask: Task<Void, Never>? = nil
-
-    // Parameter to control whether to embed in NavigationStack
+    /// Parameter to control whether to embed in NavigationStack
     let embedInNavigationStack: Bool
 
-    init(
-        embedInNavigationStack: Bool = true,
-        initialMessagesForPreview: [InboxMessage]? = nil,
-        initialConversationsForPreview: [InboxConversation]? = nil
-    ) {
+    init(embedInNavigationStack: Bool = true) {
         self.embedInNavigationStack = embedInNavigationStack
-        if let messages = initialMessagesForPreview {
-            _messages = State(initialValue: messages)
-        }
-        if let conversations = initialConversationsForPreview {
-            _conversations = State(initialValue: conversations)
-        }
     }
 
+    private struct ListKey: Hashable {
+        let isLoggedIn: Bool
+        let type: InboxViewMessageType
+    }
+
+    private var listKey: ListKey {
+        ListKey(isLoggedIn: authService.isLoggedIn, type: selectedMessageType)
+    }
 
     var body: some View {
-        Group {
-            if embedInNavigationStack {
-                NavigationStack {
-                    inboxContentWithModifiers
-                }
-            } else {
-                inboxContentWithModifiers
-            }
+        if embedInNavigationStack {
+            NavigationStack { content }
+        } else {
+            content
         }
     }
-    
-    @ViewBuilder
-    private var inboxContentWithModifiers: some View {
-        inboxContent
-            .navigationDestination(item: $itemNavigationValue) { navValue in
-                 PagedDetailViewWrapperForItem(
-                     item: navValue.item,
-                     playerManager: playerManager,
-                     targetCommentID: navValue.targetCommentID
-                 )
-                 .environment(settings)
-                 .environment(authService)
-            }
-            .navigationDestination(item: $profileNavigationValue) { navValue in
-                 UserProfileSheetView(username: navValue.username)
-                      .environment(settings)
-                      .environment(authService)
-                      .environment(playerManager)
-            }
-            .navigationDestination(item: $conversationNavigationValue) { navValue in
-                ConversationDetailView(partnerUsername: navValue.conversationPartnerName)
-                    .environment(settings)
-                    .environment(authService)
-                    .environment(playerManager)
-            }
-            .sheet(item: $previewLinkTargetFromMessage) { target in
-                NavigationStack {
-                    LinkedItemPreviewView(itemID: target.itemID, targetCommentID: target.commentID)
-                        .navigationTitle("Vorschau")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Fertig") {
-                                    previewLinkTargetFromMessage = nil
-                                }
-                            }
-                        }
-                        .toolbarBackground(Material.bar, for: .navigationBar)
-                        .toolbarBackground(.visible, for: .navigationBar)
-                }
-                .environment(settings)
-                .environment(authService)
-            }
-            .sheet(item: $selectedSystemNotification) { notification in
-                NavigationStack {
-                    SystemNotificationDetailView(message: notification)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Fertig") {
-                                    selectedSystemNotification = nil
-                                }
-                            }
-                        }
-                }
-            }
-            .overlay {
-                if isLoadingNavigationTarget {
-                    ProgressView("Lade Post \(navigationTargetId ?? 0)...")
-                        .padding().background(Material.regular).cornerRadius(10).shadow(radius: 5)
-                }
-            }
-            .onDisappear {
-                currentRefreshTask?.cancel()
-                currentLoadMoreTask?.cancel()
-                InboxView.logger.debug("InboxView disappeared. Cancelled ongoing refresh/loadMore tasks.")
-            }
-    }
-    
-    var inboxContent: some View {
+
+    private var content: some View {
         VStack(spacing: 0) {
-            if #available(iOS 26.0, *) {
-                Picker("Nachrichten Typ", selection: $selectedMessageType) {
-                    ForEach(InboxViewMessageType.allCases) { type in
-                        Text(type.displayNameForPicker(authService: authService))
-                            .tag(type)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                .padding(.horizontal)
-                .padding(.top, 8)
-            } else {
-                Picker("Nachrichten Typ", selection: $selectedMessageType) {
-                    ForEach(InboxViewMessageType.allCases) { type in
-                        Text(type.displayNameForPicker(authService: authService))
-                            .tag(type)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-            }
-            
-            contentView
-        }
-        .safeAreaInset(edge: .bottom) {
-            // Create invisible spacer that matches tab bar height
-            Color.clear
-                .frame(height: 32 + 40 + (UIApplication.shared.safeAreaInsets.bottom > 0 ? 4 : 8))
+            InboxTypeBar(selection: $selectedMessageType, counts: authService.unreadCounts)
+            list
         }
         .navigationTitle("Nachrichten")
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
-            .task {
-                playerManager.configure(settings: settings)
+        .toolbar {
+            // Without its own navigation stack the inbox is not a sheet and has a back button.
+            if embedInNavigationStack {
+                SheetDoneButton { dismiss() }
             }
-            .onChange(of: selectedMessageType) { oldType, newType in
-                InboxView.logger.info("Selected message type changed to: \(newType.baseDisplayName)")
-                currentRefreshTask?.cancel()
-                currentLoadMoreTask?.cancel()
-                Task {
-                    itemNavigationValue = nil
-                    conversationNavigationValue = nil
-                    profileNavigationValue = nil
-                    
-                    messages = [] // Clear previous messages
-                    conversations = [] // Clear previous conversations
-                    await refreshCurrentTabData()
-                    // --- MODIFIED: Zähler nach Typ-Wechsel aktualisieren ---
-                    await updateCountsAfterViewingType(newType)
-                    // --- END MODIFICATION ---
-                }
-            }
-            .task(id: authService.isLoggedIn) { // Wird bei Login-Status-Änderung und beim Erscheinen getriggert
-                 InboxView.logger.info("InboxView .task(id: authService.isLoggedIn) triggered. isLoggedIn: \(authService.isLoggedIn)")
-                 currentRefreshTask?.cancel()
-                 currentLoadMoreTask?.cancel()
-                 await refreshCurrentTabData()
-                 
-                 if authService.isLoggedIn && navigationService.selectedTab == .inbox {
-                     // --- MODIFIED: Zähler nach initialem Laden des aktuellen Typs aktualisieren ---
-                     await updateCountsAfterViewingType(selectedMessageType)
-                     // --- END MODIFICATION ---
-                 } else if !authService.isLoggedIn {
-                     await BackgroundNotificationManager.shared.appDidBecomeActiveOrInboxViewed(currentTotalUnread: 0)
-                 }
-            }
-            .onChange(of: navigationService.selectedTab) { oldTab, newTab in
-                if newTab == .inbox {
-                    InboxView.logger.info("InboxView became active tab.")
-                    // --- MODIFIED: Zähler beim Aktivwerden des Tabs aktualisieren ---
-                    Task {
-                        // Kurze Verzögerung, um sicherzustellen, dass die Daten für den aktuellen Typ geladen sind,
-                        // bevor die Zähler aktualisiert werden.
-                        try? await Task.sleep(for: .milliseconds(300))
-                        await updateCountsAfterViewingType(selectedMessageType)
+            if selectedMessageType == .privateMessages, authService.isLoggedIn {
+                ToolbarItem(placement: embedInNavigationStack ? .topBarLeading : .primaryAction) {
+                    Button("Neue Nachricht", systemImage: "square.and.pencil") {
+                        newRecipientName = ""
+                        isAskingForRecipient = true
                     }
-                    // --- END MODIFICATION ---
                 }
             }
-    }
-        
-    private func isCancellationError(_ message: String?) -> Bool {
-        return message?.lowercased().contains("cancelled") == true
-    }
-    
-    // --- NEW: Helper zum Aktualisieren der Zähler nach dem Anzeigen eines Typs ---
-    private func updateCountsAfterViewingType(_ viewedType: InboxViewMessageType) async {
-        InboxView.logger.info("Updating counts after viewing type: \(viewedType.baseDisplayName)")
-        // Der Server markiert beim Abrufen als gelesen. Ein erneuter fetchUnreadCounts holt den neuesten Stand.
-        await authService.fetchUnreadCounts()
-        // Den BackgroundManager informieren, damit der Badge und der interne Zähler korrekt sind.
-        await BackgroundNotificationManager.shared.appDidBecomeActiveOrInboxViewed(currentTotalUnread: authService.unreadInboxTotal)
-        InboxView.logger.info("Finished updating counts. Total unread: \(authService.unreadInboxTotal)")
-    }
-    // --- END NEW ---
-
-    private func refreshCurrentTabData() async {
-        currentRefreshTask?.cancel()
-        currentLoadMoreTask?.cancel()
-
-        if authService.isLoggedIn {
-            // `fetchUnreadCounts` wird jetzt in `updateCountsAfterViewingType` aufgerufen,
-            // nachdem die spezifischen Daten geladen wurden.
-            // await authService.fetchUnreadCounts() // Entfernt von hier
-
-            if selectedMessageType == .privateMessages {
-                currentRefreshTask = Task {
-                    await refreshConversations()
-                    // --- NEW: Zähler nach Laden der Konversationen aktualisieren ---
-                    if Task.isCancelled { return } // Frühzeitiger Abbruch prüfen
-                    await updateCountsAfterViewingType(.privateMessages) // Oder allgemein den aktuellen Typ
-                    // --- END NEW ---
-                }
-            } else {
-                currentRefreshTask = Task {
-                    await refreshMessages(forType: selectedMessageType)
-                    // --- NEW: Zähler nach Laden der Nachrichten aktualisieren ---
-                    if Task.isCancelled { return } // Frühzeitiger Abbruch prüfen
-                    await updateCountsAfterViewingType(selectedMessageType)
-                    // --- END NEW ---
-                }
+        }
+        .alert("Neue Nachricht", isPresented: $isAskingForRecipient) {
+            TextField("Nutzername", text: $newRecipientName)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("Abbrechen", role: .cancel) {}
+            Button("Weiter", action: startConversation)
+        } message: {
+            Text("An wen möchtest du schreiben?")
+        }
+        .task { playerManager.configure(settings: settings) }
+        .task(id: listKey) { await showList(for: listKey) }
+        .environment(\.openURL, OpenURLAction { url in
+            guard let (itemID, commentID) = Pr0grammLinkParser.parse(url: url) else { return .systemAction }
+            previewLinkTargetFromMessage = PreviewLinkTarget(itemID: itemID, commentID: commentID)
+            return .handled
+        })
+        .navigationDestination(item: $itemNavigationValue) { value in
+            PagedDetailViewWrapperForItem(
+                item: value.item,
+                playerManager: playerManager,
+                targetCommentID: value.targetCommentID
+            )
+            .environment(settings)
+            .environment(authService)
+        }
+        .navigationDestination(item: $profileNavigationValue) { value in
+            UserProfileSheetView(username: value.username)
+                .environment(settings)
+                .environment(authService)
+                .environment(playerManager)
+        }
+        .navigationDestination(item: $conversationNavigationValue) { value in
+            ConversationDetailView(partnerUsername: value.conversationPartnerName)
+                .environment(settings)
+                .environment(authService)
+                .environment(playerManager)
+        }
+        .sheet(item: $previewLinkTargetFromMessage) { target in
+            LinkedItemPreviewView(itemID: target.itemID, targetCommentID: target.commentID)
+                .environment(settings)
+                .environment(authService)
+        }
+        .sheet(item: $selectedSystemNotification) { notification in
+            NavigationStack {
+                SystemNotificationDetailView(message: notification)
+                    .toolbar {
+                        SheetDoneButton { selectedSystemNotification = nil }
+                    }
             }
-        } else {
-            messages = []
-            conversations = []
-            errorMessage = "Bitte anmelden."
-            conversationsError = nil
-            canLoadMore = true
+        }
+        .overlay {
+            if navigationTargetId != nil {
+                ProgressView("Post wird geladen …")
+                    .padding()
+                    .background(.regularMaterial, in: .rect(cornerRadius: 12))
+                    .shadow(radius: 5)
+            }
         }
     }
-    
-    private func clearErrors() {
-        errorMessage = nil
-        conversationsError = nil
-        isLoadingNavigationTarget = false
-        navigationTargetId = nil
+
+    private func startConversation() {
+        var name = newRecipientName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("@") { name.removeFirst() }
+        guard !name.isEmpty else { return }
+        conversationNavigationValue = ConversationNavigationValue(conversationPartnerName: name)
     }
 
+    // MARK: - Lists
 
-    @ViewBuilder private var contentView: some View {
-        switch selectedMessageType {
-        case .privateMessages:
+    @ViewBuilder
+    private var list: some View {
+        if selectedMessageType == .privateMessages {
             ConversationsListView(
-                conversations: $conversations,
-                isLoading: $isLoadingConversations,
+                conversations: conversations,
+                isLoading: isLoadingConversations,
                 errorMessage: $conversationsError,
-                onRefresh: {
-                    currentRefreshTask?.cancel()
-                    currentLoadMoreTask?.cancel()
-                    currentRefreshTask = Task {
-                        await refreshConversations()
-                        if Task.isCancelled { return }
-                        await updateCountsAfterViewingType(.privateMessages)
-                    }
-                },
-                onSelectConversation: { username in
-                    self.conversationNavigationValue = ConversationNavigationValue(conversationPartnerName: username)
+                onRefresh: { await refresh() },
+                onSelectConversation: {
+                    conversationNavigationValue = ConversationNavigationValue(conversationPartnerName: $0)
                 }
             )
-        case .comments, .notifications, .stelzes:
-            buildGeneralMessagesList()
+        } else {
+            messageList
         }
     }
 
-    @ViewBuilder
-    private func buildGeneralMessagesList() -> some View {
-        if isLoading && messages.isEmpty {
-            ProgressView("Lade Nachrichten...").frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error = errorMessage, messages.isEmpty, !isCancellationError(error) {
-             ContentUnavailableView {
-                 Label("Fehler", systemImage: "exclamationmark.triangle")
-             } description: {
-                 Text(error)
-             } actions: {
-                 Button("Erneut versuchen") {
-                     currentRefreshTask?.cancel()
-                     currentLoadMoreTask?.cancel()
-                     currentRefreshTask = Task {
-                         await refreshMessages(forType: selectedMessageType)
-                         if Task.isCancelled { return }
-                         await updateCountsAfterViewingType(selectedMessageType)
-                     }
-                }
-             }
-             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            List {
-                if let error = errorMessage, !isCancellationError(error) {
-                    inlineErrorSection(error)
-                }
+    private var messageList: some View {
+        List {
+            if let errorMessage, !messages.isEmpty {
+                InboxErrorBanner(message: errorMessage) { self.errorMessage = nil }
+                    .listRowSeparator(.hidden)
+            }
 
-                if messages.isEmpty && !isLoading && !isLoadingMore && errorMessage == nil {
-                     Section {
-                         Text(emptyListMessage())
-                             .foregroundColor(.secondary)
-                             .padding()
-                             .multilineTextAlignment(.center)
-                             .frame(maxWidth: .infinity, alignment: .center)
-                             .listRowSeparator(.hidden)
-                     }
-                } else {
-                    ForEach(messages) { message in
-                        InboxMessageRow(message: message)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                guard !isLoadingNavigationTarget else {
-                                    InboxView.logger.debug("Tap ignored for message \(message.id): isLoadingNavigationTarget=\(isLoadingNavigationTarget)")
-                                    return
-                                }
-                                Task { await handleMessageTap(message) }
-                            }
-                        .listRowInsets(EdgeInsets(top: 10, leading: 15, bottom: 10, trailing: 15))
-                        .id(message.id)
-                        .onAppear {
-                            if !messages.isEmpty && message.id == messages.last?.id && canLoadMore && !isLoadingMore {
-                                 InboxView.logger.info("End trigger (last item) appeared for message ID: \(message.id).")
-                                 currentLoadMoreTask?.cancel()
-                                 currentLoadMoreTask = Task { await loadMoreMessages(forType: selectedMessageType) }
-                            } else if messages.count > 5 && messages.count < 100 && messages.firstIndex(where: {$0.id == message.id}) == (messages.count - 5) && canLoadMore && !isLoadingMore {
-                                 InboxView.logger.info("End trigger (near end) appeared for message ID: \(message.id).")
-                                 currentLoadMoreTask?.cancel()
-                                 currentLoadMoreTask = Task { await loadMoreMessages(forType: selectedMessageType) }
-                            }
-                        }
+            ForEach(InboxDateSection.grouped(messages), id: \.section) { group in
+                Section(group.section.title) {
+                    ForEach(group.messages) { message in
+                        row(for: message)
                     }
                 }
+            }
 
-                if isLoadingMore {
-                    HStack { Spacer(); ProgressView("Lade mehr..."); Spacer() }
-                        .listRowSeparator(.hidden).listRowInsets(EdgeInsets())
-                }
+            if isLoadingMore {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
             }
-            .listStyle(.plain)
-            .refreshable { // Pull-to-Refresh
-                currentRefreshTask?.cancel()
-                currentLoadMoreTask?.cancel()
-                currentRefreshTask = Task {
-                    await refreshMessages(forType: selectedMessageType)
-                    if Task.isCancelled { return }
-                    await updateCountsAfterViewingType(selectedMessageType)
-                }
+        }
+        .listStyle(.plain)
+        .refreshable { await refresh() }
+        .overlay {
+            if messages.isEmpty {
+                messageListPlaceholder
             }
-            .environment(\.openURL, OpenURLAction { url in
-                if let (itemID, commentID) = Pr0grammLinkParser.parse(url: url) {
-                    InboxView.logger.info("Pr0gramm link tapped in inbox message, attempting to preview item ID: \(itemID), commentID: \(commentID ?? -1)")
-                    self.previewLinkTargetFromMessage = PreviewLinkTarget(itemID: itemID, commentID: commentID)
-                    return .handled
-                } else {
-                    InboxView.logger.info("Non-pr0gramm link tapped in inbox: \(url). Opening in system browser.")
-                    return .systemAction
-                }
-            })
+        }
+    }
+
+    private func row(for message: InboxMessage) -> some View {
+        Button {
+            Task { await handleMessageTap(message) }
+        } label: {
+            InboxMessageRow(message: message)
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        .listRowBackground(message.read == 0 ? Color.accentColor.opacity(0.08) : Color.clear)
+        .onAppear {
+            guard messages.suffix(5).contains(where: { $0.id == message.id }) else { return }
+            Task { await loadMoreMessages() }
         }
     }
 
     @ViewBuilder
-    private func inlineErrorSection(_ message: String) -> some View {
-        Section {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button {
-                    clearErrors()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+    private var messageListPlaceholder: some View {
+        if let errorMessage {
+            ContentUnavailableView {
+                Label("Das hat nicht geklappt", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(errorMessage)
+            } actions: {
+                if authService.isLoggedIn {
+                    Button("Erneut versuchen") { Task { await refresh() } }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Fehler ausblenden")
             }
-            .padding(.vertical, 4)
-        }
-        .listRowSeparator(.hidden)
-    }
-        
-    private func emptyListMessage() -> String {
-        let tabName = selectedMessageType.baseDisplayName
-        switch selectedMessageType {
-        case .stelzes:
-            return "\(authService.currentUser?.name ?? "Du") folgst niemandem oder die Posts der gefolgten User entsprechen nicht den Filtern."
-        default:
-            return "Keine \(tabName.lowercased()) vorhanden."
-        }
-    }
-    
-
-
-    @MainActor
-    private func handleMessageTap(_ message: InboxMessage) async {
-        guard !isLoadingNavigationTarget else {
-            InboxView.logger.debug("handleMessageTap skipped for \(message.id): Already loading target.")
-            return
-        }
-        clearErrors()
-        InboxView.logger.info("Handling tap for message ID: \(message.id), Type: \(message.type ?? "nil"), ItemID: \(message.itemId ?? -1)")
-
-        if message.type == "comment", let itemId = message.itemId {
-            InboxView.logger.info("Comment message tapped, preparing navigation for item \(itemId), target comment ID: \(message.id)")
-            await prepareAndNavigateToItem(itemId, targetCommentID: message.id)
-        } else if message.type == "follow" || message.type == "follows", let itemId = message.itemId {
-            InboxView.logger.info("Follow message (with item, type: \(message.type ?? "")) tapped, preparing navigation for item \(itemId). User: \(message.name ?? "Unbekannt")")
-            await prepareAndNavigateToItem(itemId, targetCommentID: nil)
-        } else if message.type == "follow" || message.type == "follows" {
-             if let senderName = message.name, !senderName.isEmpty {
-                InboxView.logger.info("Follow message (no item, fallback to profile, type: \(message.type ?? "")) tapped, setting profileNavigationValue: \(senderName)")
-                self.profileNavigationValue = ProfileNavigationValue(username: senderName)
-            } else {
-                 InboxView.logger.warning("Follow message (type: \(message.type ?? "")) tapped but no itemId and no senderName for profile navigation.")
-            }
-        } else if message.type?.lowercased() == "notification" {
-            InboxView.logger.debug("Tapped on a 'notification' type message. Presenting full system notification.")
-            selectedSystemNotification = message
+        } else if isLoading || loadedList != listKey {
+            ProgressView("Lade Nachrichten …")
         } else {
-            InboxView.logger.warning("Tapped on message with unhandled type '\(message.type ?? "nil")' or missing itemId. ItemId: \(message.itemId ?? -1)")
+            ContentUnavailableView(
+                selectedMessageType.emptyTitle,
+                systemImage: selectedMessageType.systemImage,
+                description: Text(selectedMessageType.emptyDescription)
+            )
         }
     }
 
-    @MainActor
-    private func prepareAndNavigateToItem(_ itemId: Int?, targetCommentID: Int? = nil) async {
-        guard let id = itemId else {
-            InboxView.logger.warning("Attempted to navigate, but itemId was nil.")
-            return
-        }
-        guard !self.isLoadingNavigationTarget else {
-            InboxView.logger.debug("Skipping navigation preparation for \(id): Already loading another target.")
+    // MARK: - Loading
+
+    /// Runs when the inbox appears, when the kind of message changes, and after coming back from a detail view.
+    private func showList(for key: ListKey) async {
+        guard key.isLoggedIn else {
+            messages = []
+            conversations = []
+            loadedList = nil
+            errorMessage = "Bitte melde dich an, um deine Nachrichten zu sehen."
+            conversationsError = errorMessage
             return
         }
 
-        InboxView.logger.info("Preparing navigation for item ID: \(id), targetCommentID: \(targetCommentID ?? -1)")
-        self.isLoadingNavigationTarget = true
-        self.navigationTargetId = id
-        self.errorMessage = nil
-        self.targetCommentIDForNavigation = targetCommentID
+        if loadedList == key, key.type != .privateMessages {
+            await authService.fetchUnreadCounts()
+            return
+        }
+        if loadedList != key {
+            messages = []
+            errorMessage = nil
+            conversationsError = nil
+        }
+        // Conversations reload every time, because reading one changes its unread count.
+        await load(key)
+    }
+
+    private func refresh() async {
+        guard authService.isLoggedIn else { return }
+        let key = listKey
+        // Pull to refresh cancels its task as soon as the list redraws. The request must survive that.
+        await Task { await load(key) }.value
+    }
+
+    private func load(_ key: ListKey) async {
+        if key.type == .privateMessages {
+            await loadConversations(key)
+        } else {
+            await loadMessages(key)
+        }
+    }
+
+    private func loadMessages(_ key: ListKey) async {
+        isLoading = true
+        defer { if key == listKey { isLoading = false } }
 
         do {
-            let flagsToFetchWith = 31
-            InboxView.logger.debug("Fetching item \(id) for navigation using flags: \(flagsToFetchWith)")
-            let fetchedItem = try await apiService.fetchItem(id: id, flags: flagsToFetchWith)
-
-            guard self.navigationTargetId == id else {
-                 InboxView.logger.info("Navigation target changed while item \(id) was loading (current target: \(String(describing: self.navigationTargetId))). Discarding result.")
-                 self.isLoadingNavigationTarget = false; self.navigationTargetId = nil; self.targetCommentIDForNavigation = nil; return
-            }
-            if let item = fetchedItem {
-                 InboxView.logger.info("Successfully fetched item \(id) for navigation.")
-                 self.itemNavigationValue = ItemNavigationValue(item: item, targetCommentID: self.targetCommentIDForNavigation)
-            } else {
-                 InboxView.logger.warning("Could not fetch item \(id) for navigation (API returned nil or filter mismatch).")
-                 self.errorMessage = "Post \(id) konnte nicht geladen werden oder entspricht nicht den Filtern."
-                 self.targetCommentIDForNavigation = nil
-            }
-        } catch is CancellationError {
-             InboxView.logger.info("Item fetch for navigation cancelled (ID: \(id)).")
-             self.targetCommentIDForNavigation = nil
+            let response = try await fetchMessages(of: key.type, older: nil)
+            guard key == listKey else { return }
+            messages = response.messages.sorted { $0.created > $1.created }
+            canLoadMore = !response.atEnd
+            errorMessage = nil
+            loadedList = key
+            await reportShown(response.messages, of: key.type)
         } catch {
-            InboxView.logger.error("Failed to fetch item \(id) for navigation: \(error.localizedDescription)")
-            if self.navigationTargetId == id {
-                self.errorMessage = "Post \(id) konnte nicht geladen werden: \(error.localizedDescription)"
-            }
-            self.targetCommentIDForNavigation = nil
-        }
-        if self.navigationTargetId == id {
-             self.isLoadingNavigationTarget = false
-             self.navigationTargetId = nil
+            guard key == listKey, !isCancellation(error) else { return }
+            errorMessage = await message(for: error)
         }
     }
 
-    @MainActor
-    func refreshMessages(forType type: InboxViewMessageType) async {
-        guard type != .privateMessages else {
-            InboxView.logger.info("refreshMessages called, but privateMessages selected. Skipping general refresh.")
-            return
-        }
-        currentRefreshTask?.cancel()
+    private func loadMoreMessages() async {
+        let key = listKey
+        guard key.isLoggedIn, loadedList == key, canLoadMore, !isLoadingMore, !isLoading,
+              let oldest = messages.last?.created else { return }
 
-        InboxView.logger.info("Refreshing inbox messages for type: \(type.baseDisplayName)...")
+        isLoadingMore = true
+        defer { isLoadingMore = false }
 
-        guard authService.isLoggedIn else {
-            InboxView.logger.warning("Cannot refresh inbox: User not logged in.")
-            self.messages = []; self.errorMessage = "Bitte anmelden."; self.canLoadMore = true
-            return
-        }
-
-        self.isLoadingNavigationTarget = false; self.navigationTargetId = nil
-        self.itemNavigationValue = nil; self.targetCommentIDForNavigation = nil
-        self.isLoading = true; self.errorMessage = nil
-        self.messages = []
-
-
-        currentRefreshTask = Task {
-            defer { Task { @MainActor in self.isLoading = false } }
-            do {
-                let response: InboxResponse
-                switch type {
-                case .comments:
-                    response = try await apiService.fetchInboxCommentsApi(older: nil)
-                case .stelzes:
-                    response = try await apiService.fetchInboxFollowsApi(older: nil)
-                case .notifications:
-                    response = try await apiService.fetchInboxNotificationsApi(older: nil)
-                default:
-                    InboxView.logger.error("refreshMessages called with unhandled type: \(type.baseDisplayName)")
-                    await MainActor.run { self.canLoadMore = false; self.messages = [] }
-                    return
-                }
-                
-                guard !Task.isCancelled else {
-                    InboxView.logger.info("Refresh task for \(type.baseDisplayName) was cancelled during API call.")
-                    return
-                }
-
-                await MainActor.run {
-                    self.messages = response.messages.sorted { $0.created > $1.created }
-                    self.canLoadMore = !response.atEnd
-                }
-                InboxView.logger.info("Fetched \(response.messages.count) initial messages for type \(type.baseDisplayName). AtEnd: \(response.atEnd)")
-
-            } catch is CancellationError {
-                InboxView.logger.info("API fetch for \(type.baseDisplayName) cancelled.")
-                 await MainActor.run { self.messages = [] }
-            } catch let error as URLError where error.code == .userAuthenticationRequired {
-                InboxView.logger.error("Inbox API fetch failed for \(type.baseDisplayName): Authentication required.")
-                await MainActor.run {
-                    self.errorMessage = "Sitzung abgelaufen."; self.messages = []; self.canLoadMore = false
-                }
-                await authService.logout()
-            } catch {
-                InboxView.logger.error("Inbox API fetch failed for \(type.baseDisplayName): \(error.localizedDescription)")
-                await MainActor.run {
-                    self.errorMessage = error.localizedDescription; self.messages = []; self.canLoadMore = false
-                }
+        do {
+            let response = try await fetchMessages(of: key.type, older: oldest)
+            guard key == listKey else { return }
+            let knownIDs = Set(messages.map(\.id))
+            messages += response.messages
+                .filter { !knownIDs.contains($0.id) }
+                .sorted { $0.created > $1.created }
+            canLoadMore = !response.atEnd && !response.messages.isEmpty
+            if response.messages.contains(where: { $0.read == 0 }) {
+                await reportShown(response.messages, of: key.type)
             }
+        } catch {
+            guard key == listKey, !isCancellation(error) else { return }
+            errorMessage = await message(for: error)
+            canLoadMore = false
         }
     }
 
-    @MainActor
-    func loadMoreMessages(forType type: InboxViewMessageType) async {
-         guard type != .privateMessages else {
-            InboxView.logger.info("loadMoreMessages called, but privateMessages selected. Skipping.")
-            return
-        }
-        currentLoadMoreTask?.cancel()
+    private func loadConversations(_ key: ListKey) async {
+        isLoadingConversations = true
+        defer { isLoadingConversations = false }
 
-        guard authService.isLoggedIn else { return }
-        guard !isLoadingMore && canLoadMore && !isLoading else { return }
-        guard let oldestMessageTimestamp = messages.last?.created else {
-             InboxView.logger.warning("Cannot load more messages for \(type.baseDisplayName): No last message found.")
-             self.canLoadMore = false; return
-        }
-
-        InboxView.logger.info("--- Starting loadMoreMessages for \(type.baseDisplayName) older than timestamp \(oldestMessageTimestamp) ---")
-        self.isLoadingMore = true
-
-        currentLoadMoreTask = Task {
-            defer { Task { @MainActor in if self.isLoadingMore { self.isLoadingMore = false; InboxView.logger.info("--- Finished loadMoreMessages for \(type.baseDisplayName) ---") } } }
-            do {
-                let response: InboxResponse
-                switch type {
-                case .comments:
-                    response = try await apiService.fetchInboxCommentsApi(older: oldestMessageTimestamp)
-                case .stelzes:
-                    response = try await apiService.fetchInboxFollowsApi(older: oldestMessageTimestamp)
-                case .notifications:
-                    response = try await apiService.fetchInboxNotificationsApi(older: oldestMessageTimestamp)
-                default:
-                    InboxView.logger.error("loadMoreMessages called with unhandled type: \(type.baseDisplayName)")
-                    self.canLoadMore = false
-                    return
-                }
-
-                guard !Task.isCancelled else {
-                    InboxView.logger.info("LoadMore task for \(type.baseDisplayName) was cancelled during API call.")
-                    return
-                }
-                guard self.isLoadingMore else {
-                    InboxView.logger.info("Load more for \(type.baseDisplayName) cancelled before UI update (isLoadingMore became false).");
-                    return
-                }
-                
-                await MainActor.run {
-                    if response.messages.isEmpty {
-                        InboxView.logger.info("Reached end of inbox feed for \(type.baseDisplayName).")
-                        self.canLoadMore = false
-                    } else {
-                        let currentIDs = Set(self.messages.map { $0.id })
-                        let uniqueNewMessages = response.messages.filter { !currentIDs.contains($0.id) }
-
-                        if uniqueNewMessages.isEmpty {
-                            InboxView.logger.warning("All loaded messages for \(type.baseDisplayName) were duplicates.")
-                            self.canLoadMore = !response.atEnd
-                        } else {
-                            self.messages.append(contentsOf: uniqueNewMessages.sorted { $0.created > $1.created })
-                            InboxView.logger.info("Appended \(uniqueNewMessages.count) unique messages for \(type.baseDisplayName). Total: \(self.messages.count)")
-                            self.canLoadMore = !response.atEnd
-                        }
-                    }
-                }
-            } catch is CancellationError {
-                InboxView.logger.info("Load more API call for \(type.baseDisplayName) cancelled.")
-            } catch let error as URLError where error.code == .userAuthenticationRequired {
-                InboxView.logger.error("Inbox API fetch failed during loadMore for \(type.baseDisplayName): Authentication required.")
-                await MainActor.run { self.errorMessage = "Sitzung abgelaufen."; self.canLoadMore = false }
-                await authService.logout()
-            } catch {
-                InboxView.logger.error("Inbox API fetch failed during loadMore for \(type.baseDisplayName): \(error.localizedDescription)")
-                guard self.isLoadingMore else { return }
-                await MainActor.run {
-                    if self.messages.isEmpty { self.errorMessage = "Fehler beim Nachladen: \(error.localizedDescription)" }
-                    self.canLoadMore = false
-                }
-            }
+        do {
+            let response = try await apiService.fetchInboxConversations()
+            guard key == listKey else { return }
+            conversations = response.conversations.sorted { $0.lastMessage > $1.lastMessage }
+            conversationsError = nil
+            loadedList = key
+            // The list alone marks nothing as read. That happens when a conversation is opened.
+            await authService.fetchUnreadCounts()
+        } catch {
+            guard key == listKey, !isCancellation(error) else { return }
+            conversationsError = await message(for: error)
         }
     }
-        
-    @MainActor
-    func refreshConversations() async {
-        currentRefreshTask?.cancel()
-        InboxView.logger.info("Refreshing inbox conversations...")
-        guard authService.isLoggedIn else {
-            InboxView.logger.warning("Cannot refresh conversations: User not logged in.")
-            self.conversations = []; self.conversationsError = "Bitte anmelden."
-            return
-        }
-        self.isLoadingConversations = true
-        self.conversationsError = nil
-        
-        currentRefreshTask = Task {
-            defer { Task { @MainActor in self.isLoadingConversations = false } }
 
-            do {
-                let response = try await apiService.fetchInboxConversations()
-                guard !Task.isCancelled else {
-                    InboxView.logger.info("Refresh conversations task was cancelled during API call.")
-                    return
-                }
-                await MainActor.run {
-                    self.conversations = response.conversations.sorted { $0.lastMessage > $1.lastMessage }
-                }
-                InboxView.logger.info("Fetched \(response.conversations.count) conversations.")
-            } catch is CancellationError {
-                InboxView.logger.info("Conversations API fetch cancelled.")
-            } catch let error as URLError where error.code == .userAuthenticationRequired {
-                InboxView.logger.error("Conversations API fetch failed: Authentication required.")
-                await MainActor.run {
-                    self.conversationsError = "Sitzung abgelaufen."
-                    self.conversations = []
-                }
-                await authService.logout()
-            } catch {
-                InboxView.logger.error("Conversations API fetch failed: \(error.localizedDescription)")
-                await MainActor.run {
-                    self.conversationsError = error.localizedDescription
-                    self.conversations = []
-                }
+    private func fetchMessages(of type: InboxViewMessageType, older: Int?) async throws -> InboxResponse {
+        switch type {
+        case .comments: try await apiService.fetchInboxCommentsApi(older: older)
+        case .stelzes: try await apiService.fetchInboxFollowsApi(older: older)
+        case .notifications: try await apiService.fetchInboxNotificationsApi(older: older)
+        case .privateMessages: throw URLError(.unsupportedURL)
+        }
+    }
+
+    /// Clears the badge for messages that are now visible. Must run after the messages have arrived,
+    /// because the server counts them as unread until then.
+    private func reportShown(_ shown: [InboxMessage], of type: InboxViewMessageType) async {
+        let receipts = shown
+            .filter { $0.read == 0 }
+            .prefix(Self.maxReadReceipts)
+            .compactMap { message in
+                InboxReadType(messageType: message.type).map { InboxReadReceipt(type: $0, messageID: message.id) }
             }
+        await authService.inboxMessagesWereShown(receipts) { type.unreadCount(in: $0) }
+    }
+
+    private func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
+    private func message(for error: Error) async -> String {
+        Self.logger.error("Inbox request failed: \(error.localizedDescription)")
+        guard (error as? URLError)?.code == .userAuthenticationRequired else { return error.localizedDescription }
+        await authService.logout()
+        return "Deine Sitzung ist abgelaufen. Bitte melde dich neu an."
+    }
+
+    // MARK: - Navigation
+
+    private func handleMessageTap(_ message: InboxMessage) async {
+        guard navigationTargetId == nil else { return }
+        errorMessage = nil
+
+        switch InboxReadType(messageType: message.type) {
+        case .comment:
+            guard let itemID = message.itemId else { return }
+            await openItem(itemID, targetCommentID: message.id)
+        case .follows:
+            if let itemID = message.itemId {
+                await openItem(itemID, targetCommentID: nil)
+            } else if let name = message.name, !name.isEmpty {
+                profileNavigationValue = ProfileNavigationValue(username: name)
+            }
+        case .message:
+            if let name = message.name, !name.isEmpty {
+                conversationNavigationValue = ConversationNavigationValue(conversationPartnerName: name)
+            }
+        case .notification:
+            selectedSystemNotification = message
+        case nil:
+            Self.logger.warning("Tapped on message with unhandled type '\(message.type ?? "nil")'.")
+        }
+    }
+
+    private func openItem(_ id: Int, targetCommentID: Int?) async {
+        navigationTargetId = id
+        defer { navigationTargetId = nil }
+
+        do {
+            if let item = try await apiService.fetchItem(id: id, flags: 31) {
+                itemNavigationValue = ItemNavigationValue(item: item, targetCommentID: targetCommentID)
+            } else {
+                errorMessage = "Post \(id) konnte nicht geladen werden oder entspricht nicht den Filtern."
+            }
+        } catch {
+            guard !isCancellation(error) else { return }
+            errorMessage = "Post \(id) konnte nicht geladen werden: \(error.localizedDescription)"
         }
     }
 }
 
-
-
-struct InboxConversationRow: View {
-    let conversation: InboxConversation
-    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter
-    }()
-
-    private var relativeTime: String {
-        let date = Date(timeIntervalSince1970: TimeInterval(conversation.lastMessage))
-        return Self.relativeDateFormatter.localizedString(for: date, relativeTo: Date())
-    }
-    
-    private var userMarkColor: Color { Mark(rawValue: conversation.mark).displayColor }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(userMarkColor.opacity(0.18))
-                    .frame(width: 52, height: 52)
-                Circle()
-                    .fill(userMarkColor)
-                    .frame(width: 14, height: 14)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(conversation.name)
-                        .font(.headline)
-                        .lineLimit(1)
-
-                    if conversation.blocked != 0 {
-                        Text("Blockiert")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(.red.opacity(0.10), in: Capsule())
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text(relativeTime)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if conversation.canReceiveMessages == 0 {
-                        Text("Empfang aus")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            Spacer(minLength: 10)
-
-            if conversation.unreadCount > 0 {
-                Text("\(conversation.unreadCount)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.accentColor, in: Capsule())
-            }
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(rowBackground)
-    }
-
-    @ViewBuilder
-    private var rowBackground: some View {
-        if #available(iOS 26.0, *) {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(.clear)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
-        } else {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(.thinMaterial)
-        }
-    }
-}
-
-
-struct InboxMessageRow: View {
-    let message: InboxMessage
-    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter
-    }()
-
-    private var relativeTime: String {
-        let date = Date(timeIntervalSince1970: TimeInterval(message.created))
-        return Self.relativeDateFormatter.localizedString(for: date, relativeTo: Date())
-    }
-
-    private var titleText: String {
-        let messageType = message.type?.lowercased()
-        switch messageType {
-        case "comment": return message.name ?? "Kommentar"
-        case "notification": return "Systemnachricht"
-        case "message": return message.name ?? "Nachricht"
-        case "follow", "follows": return message.name ?? "Unbekannter User"
-        default: return "Unbekannt (\(message.type ?? "N/A"))"
-        }
-    }
-    
-    private var senderNameText: String? {
-        let messageType = message.type?.lowercased()
-        if messageType == "follow" || messageType == "follows" || messageType == "comment" || messageType == "message" {
-            return message.name
-        }
-        return nil
-    }
-
-    private var titleOrMarkColor: Color {
-        let messageType = message.type?.lowercased()
-        if messageType == "comment" || messageType == "follow" || messageType == "follows" || messageType == "message" {
-            return Mark(rawValue: message.mark ?? -1).displayColor
-        }
-        return .secondary
-    }
-
-    private var attributedMessageContent: AttributedString {
-        let messageType = message.type?.lowercased()
-        guard messageType != "follow" && messageType != "follows", let msgText = message.message, !msgText.isEmpty else {
-            return AttributedString("")
-        }
-        
-        var attributedString = MessageTextFormatter.attributedString(for: msgText)
-        let baseUIFont = UIFont.uiFont(from: UIConstants.subheadlineFont)
-        attributedString.font = baseUIFont
-
-        for run in attributedString.runs where run.link != nil {
-            attributedString[run.range].foregroundColor = .accentColor
-        }
-        return attributedString
-    }
+struct InboxErrorBanner: View {
+    let message: String
+    let onDismiss: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            let messageType = message.type?.lowercased()
-            if (messageType == "comment" || messageType == "follow" || messageType == "follows"), let thumbUrl = message.itemThumbnailUrl {
-                KFImage(thumbUrl)
-                    .resizable().placeholder { Color.gray.opacity(0.1) }
-                    .aspectRatio(contentMode: .fill).frame(width: 50, height: 50)
-                    .clipped().cornerRadius(4)
-            } else {
-                 Image(systemName: "bell.circle.fill")
-                    .resizable().scaledToFit().frame(width: 50, height: 50)
-                    .foregroundColor(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    if messageType == "comment" || messageType == "follow" || messageType == "follows" || messageType == "message" {
-                         Circle().fill(titleOrMarkColor)
-                             .frame(width: 8, height: 8)
-                             .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 0.5))
-                     }
-                     Text(titleText).font(.headline).lineLimit(1)
-                     Spacer()
-                     Text(relativeTime).font(.caption).foregroundColor(.secondary)
-                     if message.read == 0 && messageType != "follow" && messageType != "follows" {
-                         Circle().fill(Color.accentColor).frame(width: 8, height: 8).padding(.leading, 4)
-                     }
-                }
-                
-                if messageType != "follow" && messageType != "follows", let msg = message.message, !msg.isEmpty {
-                    Text(attributedMessageContent)
-                        .userMentionNavigation()
-                        .font(.subheadline)
-                        .foregroundColor(.primary)
-                        .lineLimit(messageType == "notification" ? 3 : nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if messageType == "follow" || messageType == "follows" {
-                    Text("hat einen neuen Post")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-            }
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Fehler ausblenden", systemImage: "xmark.circle.fill", action: onDismiss)
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
         }
-        .padding(.vertical, 5)
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
     }
 }
-
-struct SystemNotificationDetailView: View {
-    let message: InboxMessage
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
-    private var formattedDate: String {
-        let date = Date(timeIntervalSince1970: TimeInterval(message.created))
-        return Self.dateFormatter.string(from: date)
-    }
-
-    private var messageText: String {
-        let trimmedMessage = message.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmedMessage.isEmpty ? "Keine Nachricht vorhanden." : trimmedMessage
-    }
-
-    private var attributedMessageContent: AttributedString {
-        var attributedString = MessageTextFormatter.attributedString(for: messageText)
-        let baseUIFont = UIFont.uiFont(from: UIConstants.bodyFont)
-        attributedString.font = baseUIFont
-
-        for run in attributedString.runs where run.link != nil {
-            attributedString[run.range].foregroundColor = .accentColor
-        }
-
-        return attributedString
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .center, spacing: 12) {
-                    Image(systemName: "bell.circle.fill")
-                        .font(.system(size: 42))
-                        .foregroundStyle(.secondary)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Systemnachricht")
-                            .font(.headline)
-                        Text(formattedDate)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Text(attributedMessageContent)
-                    .userMentionNavigation()
-                    .font(.body)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding()
-        }
-        .navigationTitle("System")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-
-#Preview {
-    InboxPreviewWrapper()
-}
-
-private struct InboxPreviewWrapper: View {
-    @State private var settings = AppSettings()
-    @State private var authService: AuthService
-    @State private var navigationService = NavigationService()
-
-
-    init() {
-        let settings = AppSettings()
-        let authService = AuthService(appSettings: settings)
-        authService.isLoggedIn = true
-        authService.currentUser = UserInfo(id: 1, name: "PreviewUser", registered: 1, score: 1, mark: 1, badges: [])
-        _authService = State(wrappedValue: authService)
-        _settings = State(wrappedValue: settings)
-        _navigationService = State(wrappedValue: NavigationService())
-    }
-
-    var body: some View {
-        let sampleConversations = [
-            InboxConversation(name: "UserAlpha", mark: 2, lastMessage: Int(Date().timeIntervalSince1970 - 300), unreadCount: 2, blocked: 0, canReceiveMessages: 1),
-            InboxConversation(name: "UserBeta", mark: 10, lastMessage: Int(Date().timeIntervalSince1970 - 36000), unreadCount: 0, blocked: 0, canReceiveMessages: 1)
-        ]
-        
-        let msg1 = InboxMessage(id: 1, type: "comment", itemId: 123, thumb: "thumb1.jpg", flags: 1, name: "UserA", mark: 2, senderId: 101, score: 5, created: Int(Date().timeIntervalSince1970 - 600), message: "Das ist ein Kommentar http://pr0gramm.com/new/543210:comment123 zur Benachrichtigung.", read: 0, blocked: 0, sent: 0)
-        let msg2 = InboxMessage(id: 2, type: "notification", itemId: nil, thumb: nil, flags: nil, name: nil, mark: nil, senderId: 0, score: 0, created: Int(Date().timeIntervalSince1970 - 3600), message: "Systemnachricht: Dein pr0mium läuft bald ab!", read: 1, blocked: 0, sent: nil)
-        let msg3 = InboxMessage(id: 3, type: "follows", itemId: 6625472, thumb: "2025/05/21/1001c9dcd15d8324.jpg", flags: 8, name: "Vollzeitdieb", mark: 9, senderId: 363088, score: 7, created: Int(Date().timeIntervalSince1970 - 7200), message: nil, read: 0, blocked: 0, sent: nil)
-
-
-        return InboxView(
-            initialMessagesForPreview: [msg1, msg2, msg3],
-            initialConversationsForPreview: sampleConversations
-        )
-            .environment(settings)
-            .environment(authService)
-            .environment(navigationService)
-    }
-}
-// --- END OF COMPLETE FILE ---

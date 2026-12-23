@@ -32,6 +32,7 @@ struct FavoritesItemThumbnail: View, Equatable {
                     .padding(4)
             }
         }
+        .thumbnailAccessibility(for: item, isSeen: isSeen)
     }
 }
 

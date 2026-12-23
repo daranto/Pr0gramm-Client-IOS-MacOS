@@ -23,6 +23,7 @@ struct ItemCommentsSheetView: View {
 
     // States für die Kommentarverwaltung
     @State private var allComments: [ItemComment] = []
+    @State private var commentNavigator = CommentNavigator()
     @State private var flatComments: [FlatCommentDisplayItem] = []
     @State private var commentInfoStatus: InfoLoadingStatus = .idle
     @State private var collapsedCommentIDs: Set<Int> = []
@@ -77,10 +78,17 @@ struct ItemCommentsSheetView: View {
                                 targetCommentID: targetCommentID,
                                 onHighlightCompletedForCommentID: { _ in /* Optional: Implementieren falls nötig */ },
                                 onUpvoteComment: { commentId in Task { await handleCommentVoteTap(commentId: commentId, voteType: 1) } },
-                                onDownvoteComment: { commentId in Task { await handleCommentVoteTap(commentId: commentId, voteType: -1) } }
+                                onDownvoteComment: { commentId in Task { await handleCommentVoteTap(commentId: commentId, voteType: -1) } },
+                                navigator: commentNavigator
                             )
                             .padding(.horizontal) // Etwas Padding für die CommentsSection
                         }
+                        .overlay(alignment: .bottom) {
+                            CommentToolsOverlay(navigator: commentNavigator, totalCommentCount: allComments.count) { id in
+                                withAnimation { proxy.scrollTo(id, anchor: .top) }
+                            }
+                        }
+                        .onChange(of: flatComments.map(\.id), initial: true) { commentNavigator.setComments(flatComments) }
                         .onChange(of: targetCommentID) { _, newID in
                             if let id = newID {
                                 proxy.scrollTo(id, anchor: .top)
@@ -92,9 +100,7 @@ struct ItemCommentsSheetView: View {
             .navigationTitle("Kommentare (\(allComments.count))")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Schließen") { dismiss() }
-                }
+                SheetDoneButton { dismiss() }
             }
             .task {
                 // Wenn der initiale Status .loaded ist und Kommentare übergeben wurden, diese direkt verarbeiten

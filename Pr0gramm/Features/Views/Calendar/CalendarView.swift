@@ -34,11 +34,7 @@ struct CalendarView: View {
             .navigationTitle("Events")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") {
-                        dismiss()
-                    }
-                }
+                SheetDoneButton { dismiss() }
             }
             .task {
                 await loadEvents()

@@ -167,6 +167,14 @@ class CustomAVPlayerViewController: AVPlayerViewController, AVPlayerViewControll
         // }
         Self.logger.debug("Player will NOT be explicitly paused by this delegate method when entering fullscreen.")
         // --- END MODIFICATION ---
+
+        // A pinch can be released before fullscreen is reached. Without this reset, the
+        // view would stay in its fullscreen state and following videos would not autoplay.
+        coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            guard context.isCancelled else { return }
+            Self.logger.debug("Delegate: Fullscreen presentation was cancelled. Calling end callback.")
+            self?.willEndFullScreen?()
+        }
     }
 
     func playerViewController(_ playerViewController: AVPlayerViewController,
@@ -175,7 +183,8 @@ class CustomAVPlayerViewController: AVPlayerViewController, AVPlayerViewControll
         coordinator.animate(
             alongsideTransition: nil,
             completion: { [weak self] (context: UIViewControllerTransitionCoordinatorContext) in
-                guard let self = self else { return }
+                // A cancelled dismissal stays in fullscreen.
+                guard let self = self, !context.isCancelled else { return }
                 Self.logger.debug("Delegate: willEndFullScreenPresentation - Animation complete. Calling Callback.")
                 self.willEndFullScreen?()
             }

@@ -73,6 +73,8 @@ struct ZoomableScrollView: UIViewRepresentable {
 
     // MARK: - Coordinator
     class Coordinator: NSObject, UIScrollViewDelegate {
+        /// Magnification of a double tap, relative to the image fitted to the screen.
+        private static let doubleTapZoomFactor: CGFloat = 2.5
         private var lastSize: CGSize? = nil
         var parent: ZoomableScrollView
         weak var imageView: UIImageView?
@@ -148,6 +150,8 @@ struct ZoomableScrollView: UIViewRepresentable {
              }
 
             scrollView.minimumZoomScale = minScale
+            // Very small images need more than 4x to reach the double tap magnification.
+            scrollView.maximumZoomScale = max(4.0, minScale * Self.doubleTapZoomFactor)
              if scrollView.zoomScale.isFinite, scrollView.zoomScale > 0 {
                  scrollView.zoomScale = max(scrollView.zoomScale, minScale)
              } else {
@@ -279,7 +283,7 @@ struct ZoomableScrollView: UIViewRepresentable {
             if scrollView.zoomScale > scrollView.minimumZoomScale + tolerance {
                 scrollView.setZoomScale(scrollView.minimumZoomScale, animated: true)
             } else {
-                let targetScale = max(scrollView.minimumZoomScale * 2.0, min(scrollView.maximumZoomScale, 2.0))
+                let targetScale = scrollView.minimumZoomScale * Self.doubleTapZoomFactor
                 let zoomRect = zoomRectForScale(scale: targetScale, center: recognizer.location(in: recognizer.view))
                 if zoomRect != .zero {
                     scrollView.zoom(to: zoomRect, animated: true)
@@ -287,29 +291,27 @@ struct ZoomableScrollView: UIViewRepresentable {
             }
         }
 
-        /// Calculates the rectangle to zoom into for a given scale and center point.
+        /// Calculates the rectangle to zoom into for a given scale, centered on `center`.
+        /// `center` and the result use the image view's own, unscaled coordinates.
         private func zoomRectForScale(scale: CGFloat, center: CGPoint) -> CGRect {
-            guard let imageView = imageView, let scrollView = scrollView, scale > 0 else { return CGRect.zero }
-            var zoomRect = CGRect.zero
-            guard imageView.frame.size.width > 0, imageView.frame.size.height > 0 else { return .zero }
-            zoomRect.size.width = imageView.frame.size.width / scale
-            zoomRect.size.height = imageView.frame.size.height / scale
-             guard zoomRect.size.width.isFinite, zoomRect.size.width > 0,
-                   zoomRect.size.height.isFinite, zoomRect.size.height > 0 else { return .zero }
-            let centerInImageView = imageView.convert(center, from: scrollView)
-            zoomRect.origin.x = centerInImageView.x - (zoomRect.size.width / 2.0)
-            zoomRect.origin.y = centerInImageView.y - (zoomRect.size.height / 2.0)
-             guard zoomRect.origin.x.isFinite, zoomRect.origin.y.isFinite else { return .zero }
+            guard let imageView = imageView, let scrollView = scrollView, scale > 0 else { return .zero }
+            let imageSize = imageView.bounds.size
+            let size = CGSize(width: scrollView.bounds.width / scale, height: scrollView.bounds.height / scale)
+            guard imageSize.width > 0, imageSize.height > 0, size.width > 0, size.height > 0 else { return .zero }
 
-             // Clamp the zoomRect to the bounds of the image
-             let imageWidth = imageView.frame.width
-             let imageHeight = imageView.frame.height
-             if zoomRect.origin.x < 0 { zoomRect.origin.x = 0 }
-             if zoomRect.origin.y < 0 { zoomRect.origin.y = 0 }
-             if zoomRect.maxX > imageWidth { zoomRect.origin.x -= (zoomRect.maxX - imageWidth) }
-             if zoomRect.maxY > imageHeight { zoomRect.origin.y -= (zoomRect.maxY - imageHeight) }
+            // Keep the rect inside the image. Center it on an axis where the image is smaller.
+            func origin(center: CGFloat, length: CGFloat, imageLength: CGFloat) -> CGFloat {
+                guard length < imageLength else { return (imageLength - length) / 2 }
+                return min(max(center - length / 2, 0), imageLength - length)
+            }
 
-            return zoomRect
+            return CGRect(
+                origin: CGPoint(
+                    x: origin(center: center.x, length: size.width, imageLength: imageSize.width),
+                    y: origin(center: center.y, length: size.height, imageLength: imageSize.height)
+                ),
+                size: size
+            )
         }
 
     }

@@ -153,6 +153,7 @@ struct FilterView: View {
                                         Task { await unblockTag(tag.tag) }
                                     } label: {
                                         Image(systemName: "trash")
+                                            .accessibilityLabel("Tag \(tag.tag) nicht mehr blockieren")
                                             .foregroundColor(.red)
                                     }
                                     .buttonStyle(.plain)
@@ -174,6 +175,7 @@ struct FilterView: View {
                                 Task { await addBlockedTag() }
                             } label: {
                                 Image(systemName: "plus.circle.fill")
+                                    .accessibilityLabel("Tag blockieren")
                                     .foregroundColor(settings.accentColorChoice.swiftUIColor)
                             }
                             .buttonStyle(.plain)
@@ -199,10 +201,7 @@ struct FilterView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { dismiss() }
-                        .font(UIConstants.bodyFont)
-                }
+                SheetDoneButton { dismiss() }
             }
             .task(id: authService.isLoggedIn) {
                 if authService.isLoggedIn {

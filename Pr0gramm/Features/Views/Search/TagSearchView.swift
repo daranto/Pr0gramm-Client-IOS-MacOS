@@ -59,9 +59,7 @@ struct TagSearchView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(colorScheme, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Schließen") { dismiss() }
-                }
+                SheetDoneButton { dismiss() }
             }
             .task(id: currentSearchTag) {
                 let normalizedTag = currentSearchTag.trimmingCharacters(in: .whitespacesAndNewlines)

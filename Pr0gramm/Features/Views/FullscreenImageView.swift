@@ -22,24 +22,18 @@ struct FullscreenImageView: View {
                 .background(Color.black) // Hintergrund füllt jetzt den gesamten Screen
                 .overlay(loadingOrErrorOverlay) // Show loading/error indicators
                 .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.headline.weight(.medium)) // KLEINERES ICON, z.B. .headline
-                                .foregroundColor(.white)
-                                .padding(8)
-                                .background(.black.opacity(0.35))
-                                .clipShape(Circle())
-                        }
-                        .accessibilityLabel("Schließen")
-                    }
+                    SheetDoneButton { dismiss() }
                 }
-                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbarBackground(barVisibility, for: .navigationBar)
         }
+        .tint(.white)
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+    }
+
+    /// Since iOS 26 the button has its own glass. Before, it needs the bar to stay readable on bright images.
+    private var barVisibility: Visibility {
+        if #available(iOS 26.0, *) { .hidden } else { .visible }
     }
 
     /// Overlay to display loading indicator or error message.

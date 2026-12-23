@@ -1181,6 +1181,23 @@ class APIService {
         }
     }
     
+    /// Marks a single inbox message as read on the server.
+    func markInboxMessageAsRead(_ receipt: InboxReadReceipt, nonce: String) async throws {
+        let endpoint = "/inbox/read"
+        let url = baseURL.appendingPathComponent(endpoint)
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = formURLEncode(parameters: [
+            "type": receipt.type.rawValue,
+            "messageId": String(receipt.messageID),
+            "_nonce": nonce
+        ])
+        logRequestDetails(request, for: endpoint)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        try handleApiResponseVoid(response: response, endpoint: endpoint + " (\(receipt.type.rawValue): \(receipt.messageID))")
+    }
+
     func postPrivateMessage(to recipientName: String, messageText: String, nonce: String) async throws -> PostPrivateMessageAPIResponse {
         let endpoint = "/inbox/post"
         APIService.logger.info("Attempting to post private message to '\(recipientName)'.")

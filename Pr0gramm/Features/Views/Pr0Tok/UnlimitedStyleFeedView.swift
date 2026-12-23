@@ -25,52 +25,52 @@ struct UnlimitedStyleFeedView: View {
     @State private var playerManager: VideoPlayerManager
     @StateObject private var keyboardActionHandlerInstance = KeyboardActionHandler()
 
-    @State private var items: [Item] = []
-    @State private var errorMessage: String?
-    @State private var isLoadingFeed = false
-    @State private var canLoadMore = true
-    @State private var isLoadingMore = false
+    @State var items: [Item] = []
+    @State var errorMessage: String?
+    @State var isLoadingFeed = false
+    @State var canLoadMore = true
+    @State var isLoadingMore = false
     @State private var showingFilterSheet = false
     @State private var navigationPath = NavigationPath()
 
-    private let apiService = APIService()
-    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "UnlimitedStyleFeedView")
+    let apiService = APIService()
+    static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "UnlimitedStyleFeedView")
     
-    @State private var activeItemID: Int? = nil
-    @State private var scrolledItemID: Int? = nil
+    @State var activeItemID: Int? = nil
+    @State var scrolledItemID: Int? = nil
 
-    @State private var cachedDetails: [Int: ItemsInfoResponse] = [:]
-    @State private var infoLoadingStatus: [Int: InfoLoadingStatus] = [:]
+    @State var cachedDetails: [Int: ItemsInfoResponse] = [:]
+    @State var infoLoadingStatus: [Int: InfoLoadingStatus] = [:]
         
     @State private var tagForSearchSheet: String? = nil
     
     @State private var showingAllTagsSheet = false
     @State private var itemForTagSheet: Item? = nil
 
-    @State private var showingAddTagSheet = false
-    @State private var newTagTextForSheet = ""
-    @State private var addTagErrorForSheet: String? = nil
-    @State private var isAddingTagsInSheet: Bool = false
+    @State var showingAddTagSheet = false
+    @State var newTagTextForSheet = ""
+    @State var addTagErrorForSheet: String? = nil
+    @State var isAddingTagsInSheet: Bool = false
     
     @State private var fullscreenImageTarget: FullscreenImageTarget? = nil
     
     private let initialVisibleTagCountInItemView = 2
-    @State private var flagsUsedForLastItemsLoad: Int? = nil
-    @State private var feedTypeUsedForLastLoad: FeedType? = nil
-    @State private var hideSeenUsedForLastLoad: Bool? = nil
-    @State private var loggedInUsedForLastLoad: Bool? = nil
-    @State private var hadActiveContentFilterForLastLoad: Bool? = nil
+    @State var flagsUsedForLastItemsLoad: Int? = nil
+    @State var feedTypeUsedForLastLoad: FeedType? = nil
+    @State var hideSeenUsedForLastLoad: Bool? = nil
+    @State var loggedInUsedForLastLoad: Bool? = nil
+    @State var hadActiveContentFilterForLastLoad: Bool? = nil
 
     @State private var currentRefreshFeedTask: Task<Void, Never>? = nil
     @State private var debouncedRefreshTask: Task<Void, Never>? = nil
 
     @State private var itemIDForShareActions: Int? = nil
     @State private var isShareConfirmationDialogPresented: Bool = false
-    @State private var itemToShareWrapper: ShareableItemWrapper? = nil
-    @State private var isPreparingShareGlobal = false
-    @State private var sharePreparationErrorGlobal: String? = nil
+    @State var itemToShareWrapper: ShareableItemWrapper? = nil
+    @State var isPreparingShareGlobal = false
+    @State var sharePreparationErrorGlobal: String? = nil
     @State private var collectionSelectionSheetTarget: CollectionSelectionSheetTarget? = nil
-    @State private var isProcessingFavoriteGlobal: [Int: Bool] = [:]
+    @State var isProcessingFavoriteGlobal: [Int: Bool] = [:]
     
     @State private var userProfileSheetUsername: String? = nil
     
@@ -79,10 +79,10 @@ struct UnlimitedStyleFeedView: View {
     @State private var wasPlayingBeforeAppSheet: Bool = false
 
     // Feedback States
-    @State private var copyFeedbackMessage: String? = nil
+    @State var copyFeedbackMessage: String? = nil
 
-    private let dummyStartItemID = -1
-    private func createDummyStartItem() -> Item {
+    let dummyStartItemID = -1
+    func createDummyStartItem() -> Item {
         return Item(id: dummyStartItemID, promoted: nil, userId: 0, down: 0, up: 0, created: 0, image: "pr0tok.png", thumb: "pr0tok.png", fullsize: "pr0tok.png", preview: nil, width: 512, height: 512, audio: false, source: nil, flags: 1, user: "Pr0Tok", mark: 0, repost: false, variants: nil, subtitles: nil)
     }
     
@@ -274,6 +274,8 @@ struct UnlimitedStyleFeedView: View {
                 return
             }
 
+            settings.recordLastViewedPost(id: newActiveID)
+
             Self.logger.info("Active item changed to ID: \(newActiveID) at index \(currentIndex). Initiating preloading for N+1 and N+2.")
 
             let nextIndex = currentIndex + 1
@@ -322,7 +324,7 @@ struct UnlimitedStyleFeedView: View {
                         }
                         currentRefreshFeedTask = Task { await refreshItems() }
                     }
-                } label: { Image(systemName: "arrow.clockwise.circle") }
+                } label: { Label("Aktualisieren", systemImage: "arrow.clockwise.circle") }
                 .disabled(isLoadingFeed)
             }
             ToolbarItem(placement: .primaryAction) {
@@ -802,600 +804,7 @@ struct UnlimitedStyleFeedView: View {
         }
     }
 
-    @MainActor
-    func refreshItems() async {
-        if Task.isCancelled {
-            Self.logger.info("RefreshItems (Unlimited) Task was cancelled before execution could begin.")
-            return
-        }
-        
-        await MainActor.run {
-            if !(self.items.count == 1 && self.items.first?.id == dummyStartItemID) && !self.items.isEmpty {
-                self.items = [createDummyStartItem()]
-                self.activeItemID = dummyStartItemID
-                self.scrolledItemID = dummyStartItemID
-                Self.logger.info("RefreshItems: Explicitly set UI to dummy item at the beginning of refresh logic.")
-            }
-            self.isLoadingFeed = true
-            self.errorMessage = nil
-            self.canLoadMore = true
-            self.isLoadingMore = false
-            self.cachedDetails = [:]
-            self.infoLoadingStatus = [:]
-            self.isProcessingFavoriteGlobal = [:]
-        }
-        
-        let currentApiFlagsForThisRefresh = settings.apiFlags
-        let currentFeedTypeForThisRefresh = settings.feedType
-        let currentHideSeenForThisRefresh = settings.hideSeenItems
-        let currentLoggedInForThisRefresh = authService.isLoggedIn
-        let currentlyHasActiveContentFilter = settings.hasActiveContentFilter
-
-        Self.logger.info("RefreshItems (Unlimited) Task started. Attempting with apiFlags: \(currentApiFlagsForThisRefresh)")
-
-        defer {
-            Task { @MainActor in
-                self.isLoadingFeed = false
-                Self.logger.info("RefreshItems (Unlimited) Task finished. isLoadingFeed set to false.")
-            }
-        }
-
-        if Task.isCancelled { Self.logger.info("RefreshItems (Unlimited) Task was cancelled before guard settings.hasActiveContentFilter."); return }
-
-        guard currentlyHasActiveContentFilter else {
-            await MainActor.run {
-                self.errorMessage = nil
-                self.canLoadMore = false
-                self.flagsUsedForLastItemsLoad = currentApiFlagsForThisRefresh
-                self.feedTypeUsedForLastLoad = currentFeedTypeForThisRefresh
-                self.hideSeenUsedForLastLoad = currentHideSeenForThisRefresh
-                self.loggedInUsedForLastLoad = currentLoggedInForThisRefresh
-                self.hadActiveContentFilterForLastLoad = currentlyHasActiveContentFilter
-            }
-            Self.logger.info("Refresh (Unlimited) aborted: No active content filter (apiFlags: \(currentApiFlagsForThisRefresh)). UI shows dummy item.")
-            return
-        }
-
-        if currentLoggedInForThisRefresh {
-            await authService.refreshSeenItemsFromServer()
-            guard !Task.isCancelled else { return }
-        }
-        
-        var allFetchedUnseenItems: [Item] = []
-        var currentOlderThanIdForRefreshLoop: Int? = nil
-        var pagesAttemptedInLoop = 0
-        var apiSaysNoMoreItems = false
-
-        do {
-            if settings.hideSeenItems {
-                while allFetchedUnseenItems.isEmpty && !apiSaysNoMoreItems {
-                    if Task.isCancelled { throw CancellationError() }
-                    pagesAttemptedInLoop += 1
-                    Self.logger.info("RefreshItems: Auto-fetching page \(pagesAttemptedInLoop) for unseen (older: \(currentOlderThanIdForRefreshLoop ?? -1)) with flags \(currentApiFlagsForThisRefresh)")
-
-                    let apiResponse = try await apiService.fetchItems(
-                        flags: currentApiFlagsForThisRefresh,
-                        promoted: settings.apiPromoted,
-                        tags: settings.apiExcludedTagsString,
-                        olderThanId: currentOlderThanIdForRefreshLoop,
-                        showJunkParameter: settings.apiShowJunk
-                    )
-                    
-                    if Task.isCancelled { throw CancellationError() }
-
-                    var pageItems = apiResponse.items
-                    Self.logger.info("API (auto-refresh page \(pagesAttemptedInLoop)) fetched \(pageItems.count) items.")
-
-                    pageItems.removeAll { settings.seenItemIDs.contains($0.id) }
-                    Self.logger.info("Filtered \(apiResponse.items.count - pageItems.count) seen items from auto-refresh page \(pagesAttemptedInLoop). \(pageItems.count) unseen remaining.")
-                    
-                    allFetchedUnseenItems.append(contentsOf: pageItems)
-                    
-                    if apiResponse.atEnd == true || (apiResponse.hasOlder == false && apiResponse.hasOlder != nil) {
-                        apiSaysNoMoreItems = true
-                        Self.logger.info("API indicated end of feed during refresh loop (Page \(pagesAttemptedInLoop)).")
-                    }
-                    
-                    if !apiResponse.items.isEmpty && !apiSaysNoMoreItems {
-                         currentOlderThanIdForRefreshLoop = settings.feedType == .promoted ? apiResponse.items.last!.promoted ?? apiResponse.items.last!.id : apiResponse.items.last!.id
-                    } else if apiResponse.items.isEmpty && !apiSaysNoMoreItems {
-                        apiSaysNoMoreItems = true
-                        Self.logger.info("API returned 0 items during refresh loop (Page \(pagesAttemptedInLoop)), assuming end.")
-                    }
-                }
-            } else {
-                let apiResponse = try await apiService.fetchItems(
-                    flags: currentApiFlagsForThisRefresh,
-                    promoted: settings.apiPromoted,
-                    tags: settings.apiExcludedTagsString,
-                    showJunkParameter: settings.apiShowJunk
-                )
-                allFetchedUnseenItems = apiResponse.items
-                if apiResponse.atEnd == true || (apiResponse.hasOlder == false && apiResponse.hasOlder != nil) {
-                    apiSaysNoMoreItems = true
-                }
-                Self.logger.info("API fetch (Unlimited, no hideSeenItems) completed: \(allFetchedUnseenItems.count) items. API at end: \(apiSaysNoMoreItems)")
-            }
-            
-            if Task.isCancelled { Self.logger.info("RefreshItems (Unlimited) Task cancelled after API fetch but before UI update."); return }
-
-            await MainActor.run {
-                self.items = [createDummyStartItem()] + allFetchedUnseenItems
-                self.errorMessage = nil
-                self.canLoadMore = !apiSaysNoMoreItems
-                
-                if allFetchedUnseenItems.isEmpty {
-                    Self.logger.info("Refresh (Unlimited) resulted in 0 new items. canLoadMore set to \(!apiSaysNoMoreItems) based on API signal (\(apiSaysNoMoreItems)).")
-                    if self.scrolledItemID != dummyStartItemID { self.scrolledItemID = dummyStartItemID }
-                    if self.activeItemID != dummyStartItemID { self.activeItemID = dummyStartItemID }
-                } else {
-                    Self.logger.info("Refresh (Unlimited) successful. \(allFetchedUnseenItems.count) new items added. scrolledItemID remains on dummy. canLoadMore set to \(!apiSaysNoMoreItems).")
-                }
-                self.flagsUsedForLastItemsLoad = currentApiFlagsForThisRefresh
-                self.feedTypeUsedForLastLoad = currentFeedTypeForThisRefresh
-                self.hideSeenUsedForLastLoad = currentHideSeenForThisRefresh
-                self.loggedInUsedForLastLoad = currentLoggedInForThisRefresh
-                self.hadActiveContentFilterForLastLoad = currentlyHasActiveContentFilter
-            }
-
-            if !allFetchedUnseenItems.isEmpty {
-                await preloadInitialItems()
-            }
-
-        } catch is CancellationError {
-            Self.logger.info("RefreshItems (Unlimited) Task API call explicitly cancelled.")
-            if items.count <= 1 {
-                await MainActor.run { canLoadMore = true }
-            }
-        } catch {
-            Self.logger.error("API fetch (Unlimited) failed during refresh: \(error.localizedDescription)")
-            if Task.isCancelled { Self.logger.info("RefreshItems (Unlimited) Task cancelled after API error."); return }
-            await MainActor.run {
-                self.errorMessage = "Fehler beim Laden: \(error.localizedDescription)"
-                self.canLoadMore = false
-            }
-        }
-    }
-    
-    private func preloadInitialItems() async {
-        let firstRealItemIndex = 1
-        
-        guard items.indices.contains(firstRealItemIndex) else { return }
-        
-        let initialItem = items[firstRealItemIndex]
-        Self.logger.debug("Preloading details for initial active item: \(initialItem.id)")
-        await loadItemDetailsIfNeeded(for: initialItem)
-        
-        let nextIndex = firstRealItemIndex + 1
-        if items.indices.contains(nextIndex) && items[nextIndex].id != dummyStartItemID {
-            Self.logger.debug("Preloading N+1: Item ID \(items[nextIndex].id)")
-            await loadItemDetailsIfNeeded(for: items[nextIndex])
-        }
-        
-        let overNextIndex = firstRealItemIndex + 2
-        if items.indices.contains(overNextIndex) && items[overNextIndex].id != dummyStartItemID {
-            Self.logger.debug("Preloading N+2: Item ID \(items[overNextIndex].id)")
-            await loadItemDetailsIfNeeded(for: items[overNextIndex])
-        }
-    }
-    
-    @MainActor
-    func loadMoreItems() async {
-        guard !isLoadingMore && canLoadMore && !isLoadingFeed else { return }
-        
-        let lastRealItem = items.last(where: { $0.id != dummyStartItemID })
-        
-        let olderThanId: Int?
-        if settings.feedType == .promoted {
-            olderThanId = lastRealItem?.promoted ?? lastRealItem?.id
-        } else {
-            olderThanId = lastRealItem?.id
-        }
-        guard let finalOlderThanId = olderThanId else {
-            Self.logger.warning("Cannot load more (Unlimited): Could not determine 'older' value from real items.")
-            return
-        }
-        
-        isLoadingMore = true
-        Self.logger.info("--- Starting loadMoreItems (Unlimited) older than \(finalOlderThanId) ---")
-        defer { Task { @MainActor in self.isLoadingMore = false } }
-
-        var itemsToAppend: [Item] = []
-        var apiSaysNoMoreItemsAfterLoadMore = false
-        var pagesForLoadMore = 0
-
-        do {
-            var currentOlderForLoop = finalOlderThanId
-            while itemsToAppend.isEmpty && !apiSaysNoMoreItemsAfterLoadMore {
-                if Task.isCancelled { throw CancellationError() }
-                pagesForLoadMore += 1
-                Self.logger.info("LoadMore: Fetching page \(pagesForLoadMore) (older: \(currentOlderForLoop))")
-
-                let apiResponse = try await apiService.fetchItems(
-                    flags: settings.apiFlags,
-                    promoted: settings.apiPromoted,
-                    tags: settings.apiExcludedTagsString,
-                    olderThanId: currentOlderForLoop,
-                    showJunkParameter: settings.apiShowJunk
-                )
-                
-                if Task.isCancelled { throw CancellationError() }
-
-                var pageItems = apiResponse.items
-                let rawPageItemCount = pageItems.count
-                
-                if settings.hideSeenItems {
-                    let originalCount = pageItems.count
-                    pageItems.removeAll { settings.seenItemIDs.contains($0.id) }
-                    Self.logger.info("LoadMore: Filtered \(originalCount - pageItems.count) seen items. \(pageItems.count) unseen remaining.")
-                }
-                
-                let currentItemIDs = Set(self.items.map { $0.id })
-                let uniqueNewPageItems = pageItems.filter { !currentItemIDs.contains($0.id) }
-                itemsToAppend.append(contentsOf: uniqueNewPageItems)
-
-                if apiResponse.atEnd == true || (apiResponse.hasOlder == false && apiResponse.hasOlder != nil) {
-                    apiSaysNoMoreItemsAfterLoadMore = true
-                    Self.logger.info("API indicated end of feed during loadMore loop (Page \(pagesForLoadMore)).")
-                }
-                
-                if rawPageItemCount > 0 && !apiSaysNoMoreItemsAfterLoadMore {
-                    if let lastItemInRawPage = apiResponse.items.last {
-                        currentOlderForLoop = settings.feedType == .promoted ? lastItemInRawPage.promoted ?? lastItemInRawPage.id : lastItemInRawPage.id
-                    } else {
-                        apiSaysNoMoreItemsAfterLoadMore = true
-                        Self.logger.warning("rawPageItemCount > 0 but apiResponse.items was empty. Assuming end.")
-                    }
-                } else if rawPageItemCount == 0 && !apiSaysNoMoreItemsAfterLoadMore {
-                    apiSaysNoMoreItemsAfterLoadMore = true
-                    Self.logger.info("API returned 0 items during loadMore loop (Page \(pagesForLoadMore)), assuming end.")
-                }
-            }
-            
-            if Task.isCancelled { Self.logger.info("LoadMoreItems (Unlimited) Task cancelled after API fetch loops."); return }
-
-            if !itemsToAppend.isEmpty {
-                self.items.append(contentsOf: itemsToAppend)
-                Self.logger.info("LoadMore: Appended \(itemsToAppend.count) new items.")
-            }
-            
-            self.canLoadMore = !apiSaysNoMoreItemsAfterLoadMore
-            Self.logger.info("LoadMore (Unlimited) finished. canLoadMore set to \(!apiSaysNoMoreItemsAfterLoadMore) based on API signal (\(apiSaysNoMoreItemsAfterLoadMore)).")
-            
-            if itemsToAppend.isEmpty && !apiSaysNoMoreItemsAfterLoadMore && settings.hideSeenItems {
-                Self.logger.info("LoadMore: No new unseen items found after \(pagesForLoadMore) pages, but API might have more. Will allow further loading attempts.")
-            }
-
-        } catch is CancellationError {
-            Self.logger.info("LoadMoreItems (Unlimited) Task API call explicitly cancelled.")
-        } catch {
-            Self.logger.error("API fetch (Unlimited) failed during loadMore: \(error.localizedDescription)")
-             if Task.isCancelled { Self.logger.info("LoadMoreItems (Unlimited) Task cancelled after API error."); return }
-            if self.items.filter({ $0.id != dummyStartItemID }).isEmpty {
-                self.errorMessage = "Fehler beim Nachladen: \(error.localizedDescription)"
-            }
-            self.canLoadMore = false
-        }
-    }
-
-    private func loadItemDetailsIfNeeded(for item: Item, forceReload: Bool = false) async {
-        let itemId = item.id
-        if itemId == dummyStartItemID { return }
-
-        if !forceReload && (infoLoadingStatus[itemId] == .loaded || infoLoadingStatus[itemId] == .loading) {
-            return
-        }
-        
-        Self.logger.info("Loading details for item \(itemId)... Force reload: \(forceReload)")
-        await MainActor.run { infoLoadingStatus[itemId] = .loading }
-
-        do {
-            let fetchedInfoResponse = try await apiService.fetchItemInfo(itemId: itemId)
-            let sortedTags = fetchedInfoResponse.tags.sorted { $0.confidence > $1.confidence }
-            let sortedComments: [ItemComment]
-            switch settings.commentSortOrder {
-            case .date:
-                sortedComments = fetchedInfoResponse.comments.sorted { $0.created < $1.created }
-            case .score:
-                sortedComments = fetchedInfoResponse.comments.sorted { ($0.up - $0.down) > ($1.up - $1.down) }
-            }
-
-            let infoWithSortedTagsAndComments = ItemsInfoResponse(tags: sortedTags, comments: sortedComments)
-            
-            await MainActor.run {
-                cachedDetails[itemId] = infoWithSortedTagsAndComments
-                infoLoadingStatus[itemId] = .loaded
-            }
-            Self.logger.info("Successfully loaded details for item \(itemId). Tags: \(infoWithSortedTagsAndComments.tags.count), Comments: \(infoWithSortedTagsAndComments.comments.count)")
-        } catch {
-            Self.logger.error("Failed to load details for item \(itemId): \(error.localizedDescription)")
-            await MainActor.run { infoLoadingStatus[itemId] = .error(error.localizedDescription) }
-        }
-    }
-    
-    private func handleTagVoteTap(tagId: Int, voteType: Int) async {
-        guard authService.isLoggedIn else { return }
-        await authService.performTagVote(tagId: tagId, voteType: voteType)
-    }
-    
-    private func handleAddTagsToActiveItem(tags: String) async -> String? {
-        guard let currentActiveItemID = activeItemID, currentActiveItemID != dummyStartItemID else {
-            return "Kein aktives Item ausgewählt."
-        }
-        guard authService.isLoggedIn, let nonce = authService.userNonce else {
-            Self.logger.warning("Tags hinzufügen übersprungen: Benutzer nicht eingeloggt oder Nonce fehlt.")
-            return "Nicht eingeloggt."
-        }
-
-        let sanitizedTags = tags.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sanitizedTags.isEmpty else {
-            return "Bitte Tags eingeben."
-        }
-
-        Self.logger.info("Versuche, Tags '\(sanitizedTags)' zu Item \(currentActiveItemID) hinzuzufügen.")
-
-        do {
-            try await apiService.addTags(itemId: currentActiveItemID, tags: sanitizedTags, nonce: nonce)
-            Self.logger.info("Tags erfolgreich zu Item \(currentActiveItemID) hinzugefügt. Lade Item-Infos neu.")
-            
-            if let itemToReload = items.first(where: { $0.id == currentActiveItemID }) {
-                await loadItemDetailsIfNeeded(for: itemToReload, forceReload: true)
-            }
-            return nil
-        } catch let error as URLError where error.code == .userAuthenticationRequired {
-            Self.logger.error("Fehler beim Hinzufügen von Tags zu Item \(currentActiveItemID): Authentifizierung erforderlich.")
-            await authService.logout()
-            return "Sitzung abgelaufen. Bitte erneut anmelden."
-        } catch {
-            Self.logger.error("Fehler beim Hinzufügen von Tags zu Item \(currentActiveItemID): \(error.localizedDescription)")
-            if let nsError = error as NSError?, nsError.domain == "APIService.addTags" {
-                return nsError.localizedDescription
-            }
-            return "Ein unbekannter Fehler ist aufgetreten."
-        }
-    }
-
-    private func handleItemVoteTap(voteType: Int) async {
-        guard let activeId = activeItemID, activeId != dummyStartItemID else {
-            Self.logger.warning("Item Vote: No active item.")
-            return
-        }
-        guard items.contains(where: { $0.id == activeId }) else {
-            Self.logger.warning("Item Vote: Active item \(activeId) not found in local items list.")
-            return
-        }
-
-        let previousVoteStateForRevert = authService.votedItemStates[activeId] ?? 0
-        
-        await authService.performVote(itemId: activeId, voteType: voteType)
-
-        guard self.activeItemID == activeId, let updatedItemIndex = items.firstIndex(where: { $0.id == activeId }) else {
-             Self.logger.warning("Could not update local item score for \(activeId): activeItemID changed or item no longer in list.")
-             return
-        }
-
-        let newVoteState = authService.votedItemStates[activeId] ?? 0
-
-        if previousVoteStateForRevert != newVoteState {
-            var deltaUp = 0
-            var deltaDown = 0
-            
-            if newVoteState == 1 && previousVoteStateForRevert == 0 { deltaUp = 1 }
-            else if newVoteState == 1 && previousVoteStateForRevert == -1 { deltaUp = 1; deltaDown = -1 }
-            else if newVoteState == 0 && previousVoteStateForRevert == 1 { deltaUp = -1 }
-            else if newVoteState == 0 && previousVoteStateForRevert == -1 { deltaDown = -1 }
-            else if newVoteState == -1 && previousVoteStateForRevert == 0 { deltaDown = 1 }
-            else if newVoteState == -1 && previousVoteStateForRevert == 1 { deltaUp = -1; deltaDown = 1 }
-
-            var mutableItem = items[updatedItemIndex]
-            mutableItem.up += deltaUp
-            mutableItem.down += deltaDown
-            items[updatedItemIndex] = mutableItem
-            Self.logger.info("Updated local item \(activeId) score based on final vote state: deltaUp=\(deltaUp), deltaDown=\(deltaDown). New counts: up=\(items[updatedItemIndex].up), down=\(items[updatedItemIndex].down)")
-        } else {
-            Self.logger.info("Vote state for item \(activeId) did not effectively change. No local score update.")
-        }
-    }
-
-    @ViewBuilder
-    private func addTagSheetContent() -> some View {
-        NavigationStack {
-            VStack(spacing: 15) {
-                Text("Neue Tags eingeben (kommasepariert):")
-                    .font(UIConstants.headlineFont)
-                    .padding(.top)
-
-                TextEditor(text: $newTagTextForSheet)
-                    .frame(minHeight: 80, maxHeight: 150)
-                    .border(Color.gray.opacity(0.3))
-                    .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
-                    .accessibilityLabel("Neue Tags")
-                
-                Text("Es kann etwas dauern, bis die neuen Tags angezeigt werden und von anderen Nutzern bewertet werden können.")
-                    .font(UIConstants.captionFont)
-                    .foregroundColor(.secondary)
-                    .padding(.horizontal)
-                
-                if let error = addTagErrorForSheet {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundColor(.red)
-                        .padding(.horizontal)
-                }
-                Spacer()
-                if isAddingTagsInSheet {
-                    ProgressView("Speichere Tags...")
-                        .padding(.bottom)
-                }
-            }
-            .padding()
-            .navigationTitle("Tags hinzufügen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Abbrechen") { showingAddTagSheet = false }
-                        .disabled(isAddingTagsInSheet)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Speichern") {
-                        Task {
-                            isAddingTagsInSheet = true
-                            addTagErrorForSheet = nil
-                            if let errorMsg = await handleAddTagsToActiveItem(tags: newTagTextForSheet) {
-                                addTagErrorForSheet = errorMsg
-                                Self.logger.error("Fehler beim Hinzufügen von Tags (Sheet): \(errorMsg)")
-                            } else {
-                                showingAddTagSheet = false
-                            }
-                            isAddingTagsInSheet = false
-                        }
-                    }
-                    .disabled(newTagTextForSheet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isAddingTagsInSheet)
-                }
-            }
-        }
-        .interactiveDismissDisabled(isAddingTagsInSheet)
-    }
-
-    private func toggleFavoriteForActiveItem() async {
-        guard let activeId = activeItemID, activeId != dummyStartItemID, let item = items.first(where: { $0.id == activeId }) else {
-            Self.logger.warning("Toggle Favorite: No active item or item not found.")
-            return
-        }
-        guard !(isProcessingFavoriteGlobal[item.id] ?? false) else {
-            Self.logger.debug("Favorite toggle skipped for item \(item.id): Already processing.")
-            return
-        }
-        guard authService.isLoggedIn,
-              let nonce = authService.userNonce,
-              let collectionId = settings.selectedCollectionIdForFavorites else {
-            Self.logger.warning("Favorite toggle skipped for item \(item.id): User not logged in, nonce missing, or no favorite collection selected in AppSettings.")
-            return
-        }
-
-        let currentIsFavorited = authService.favoritedItemIDs.contains(item.id)
-        let targetFavoriteState = !currentIsFavorited
-
-        isProcessingFavoriteGlobal[item.id] = true
-
-        do {
-            if targetFavoriteState {
-                try await apiService.addToCollection(itemId: item.id, collectionId: collectionId, nonce: nonce)
-            } else {
-                try await apiService.removeFromCollection(itemId: item.id, collectionId: collectionId, nonce: nonce)
-            }
-
-            if targetFavoriteState { authService.favoritedItemIDs.insert(item.id) }
-            else { authService.favoritedItemIDs.remove(item.id) }
-            
-            await settings.clearFavoritesCache(username: authService.currentUser?.name, collectionId: collectionId)
-            Self.logger.info("Favorite toggled successfully for item \(item.id) in collection \(collectionId). Cache cleared.")
-        } catch {
-            Self.logger.error("Failed to toggle favorite for item \(item.id): \(error.localizedDescription)")
-            if targetFavoriteState { authService.favoritedItemIDs.remove(item.id) }
-            else { authService.favoritedItemIDs.insert(item.id) }
-
-            if let urlError = error as? URLError, urlError.code == .userAuthenticationRequired {
-                 await authService.logout()
-            }
-        }
-        isProcessingFavoriteGlobal[item.id] = false
-    }
-
-    private func addActiveItemToSelectedCollection(collection: ApiCollection) async {
-        guard let activeId = activeItemID, activeId != dummyStartItemID, let item = items.first(where: { $0.id == activeId }) else {
-            Self.logger.warning("Add to Collection: No active item or item not found.")
-            return
-        }
-        guard !(isProcessingFavoriteGlobal[item.id] ?? false) else {
-            Self.logger.debug("Add to collection '\(collection.name)' skipped: Favorite toggle already processing.")
-            return
-        }
-        guard authService.isLoggedIn, let nonce = authService.userNonce else {
-            Self.logger.warning("Add to collection '\(collection.name)' skipped: User not logged in or nonce missing.")
-            return
-        }
-
-        isProcessingFavoriteGlobal[item.id] = true
-
-        do {
-            try await apiService.addToCollection(itemId: item.id, collectionId: collection.id, nonce: nonce)
-            if collection.id == settings.selectedCollectionIdForFavorites {
-                authService.favoritedItemIDs.insert(item.id)
-            }
-            await settings.clearFavoritesCache(username: authService.currentUser?.name, collectionId: collection.id)
-            Self.logger.info("Successfully added item \(item.id) to collection '\(collection.name)'. Cache cleared.")
-        } catch {
-            Self.logger.error("Failed to add item \(item.id) to collection '\(collection.name)': \(error.localizedDescription)")
-            if let urlError = error as? URLError, urlError.code == .userAuthenticationRequired {
-                await authService.logout()
-            }
-        }
-        isProcessingFavoriteGlobal[item.id] = false
-    }
-
-    private func prepareAndShareMedia(for itemID: Int) async {
-        guard let item = items.first(where: { $0.id == itemID }) else {
-            Self.logger.error("Cannot share media: Item with ID \(itemID) not found.")
-            sharePreparationErrorGlobal = "Item nicht gefunden."
-            return
-        }
-
-        isPreparingShareGlobal = true
-        sharePreparationErrorGlobal = nil
-        
-        defer {
-            Task { @MainActor in self.isPreparingShareGlobal = false }
-        }
-
-        let result = await ShareHelper.prepareMediaForSharing(item: item)
-        
-        switch result {
-        case .success(let shareableWrapper):
-            itemToShareWrapper = shareableWrapper
-        case .failure(let errorMessage):
-            sharePreparationErrorGlobal = errorMessage
-        }
-    }
-
-    private func copyPostLink(for itemID: Int) {
-        ShareHelper.copyPostLink(for: itemID)
-        triggerCopyFeedback(message: "Post-URL kopiert")
-    }
-
-    private func copyMediaLink(for itemID: Int) {
-        guard let item = items.first(where: { $0.id == itemID }) else {
-            Self.logger.warning("Failed to copy Media-Link: Item with ID \(itemID) not found.")
-            return
-        }
-        if ShareHelper.copyMediaLink(for: item) {
-            triggerCopyFeedback(message: "Direkte Medien-URL kopiert")
-        }
-    }
-
-    private func triggerCopyFeedback(message: String) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-            copyFeedbackMessage = message
-        }
-        
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            withAnimation(.easeOut(duration: 0.3)) {
-                if copyFeedbackMessage == message {
-                    copyFeedbackMessage = nil
-                }
-            }
-        }
-    }
-
-
-    private func deleteTemporaryFile(at url: URL) {
-        ShareHelper.deleteTemporaryFile(at: url)
-    }
 }
-
 
 #Preview {
     let settings = AppSettings()

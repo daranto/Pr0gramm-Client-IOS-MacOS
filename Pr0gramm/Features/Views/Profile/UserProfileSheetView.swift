@@ -91,9 +91,7 @@ struct UserProfileSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { dismiss() }
-                }
+                SheetDoneButton { dismiss() }
             }
             .toolbarBackground(Material.bar, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -164,7 +162,7 @@ struct UserProfileSheetView: View {
                         .environment(settings)
                         .environment(authService)
                         .environment(playerManager)
-                        .toolbar{ ToolbarItem(placement: .confirmationAction){ Button("Fertig"){ showAllUploadsSheet = false } } }
+                        .toolbar{ SheetDoneButton { showAllUploadsSheet = false } }
                         .toolbarBackground(Material.bar, for: .navigationBar)
                         .toolbarBackground(.visible, for: .navigationBar)
                 }
@@ -176,22 +174,21 @@ struct UserProfileSheetView: View {
                         .environment(settings)
                         .environment(authService)
                         .environment(playerManager)
-                        .toolbar{ ToolbarItem(placement: .confirmationAction){ Button("Fertig"){ showAllCommentsSheet = false } } }
+                        .toolbar{ SheetDoneButton { showAllCommentsSheet = false } }
                         .toolbarBackground(Material.bar, for: .navigationBar)
                         .toolbarBackground(.visible, for: .navigationBar)
                 }
                 .tint(settings.accentColorChoice.swiftUIColor)
             }
-            .sheet(isPresented: $showConversationSheet) {
+            // Not a sheet: swiping down on the text field of a conversation would drag the sheet away.
+            .fullScreenCover(isPresented: $showConversationSheet) {
                 NavigationStack {
                     ConversationDetailView(partnerUsername: username)
                         .environment(settings)
                         .environment(authService)
                         .environment(playerManager)
                         .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Fertig") { showConversationSheet = false }
-                            }
+                            SheetDoneButton { showConversationSheet = false }
                         }
                         .toolbarBackground(Material.bar, for: .navigationBar)
                         .toolbarBackground(.visible, for: .navigationBar)

@@ -12,7 +12,7 @@ struct FeedItemThumbnail: View, Equatable {
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "FeedItemThumbnail")
 
     static func == (lhs: FeedItemThumbnail, rhs: FeedItemThumbnail) -> Bool {
-        return lhs.item.id == rhs.item.id && lhs.isSeen == rhs.isSeen
+        return lhs.item.id == rhs.item.id && lhs.item.isPinned == rhs.item.isPinned && lhs.isSeen == rhs.isSeen
     }
 
     var body: some View {
@@ -36,9 +36,29 @@ struct FeedItemThumbnail: View, Equatable {
                     .padding(4)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if item.isPinned {
+                PinnedBadge()
+            }
+        }
+        .thumbnailAccessibility(for: item, isSeen: isSeen)
     }
 }
 
+/// Marks pinned posts in thumbnail grids.
+struct PinnedBadge: View {
+    var body: some View {
+        Image(systemName: "pin.circle.fill")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, .orange)
+            .font(.system(size: 18))
+            .padding(4)
+            .accessibilityLabel("Angepinnt")
+    }
+}
+
+/// Navigation value for the post reopened at launch when it is no longer part of the loaded feed.
+private struct ResumedFeedDestination: Hashable {}
 
 struct FeedView: View {
     let popToRootTrigger: UUID
@@ -62,6 +82,12 @@ struct FeedView: View {
     @State private var refreshTask: Task<Void, Never>?
     
     @State private var nextOlderThanIdForApiCall: Int?
+
+    // Separate list starting at the reopened post, so the grid keeps showing the current feed.
+    @State private var resumedItems: [Item] = []
+    @State private var resumedNextOlderThanId: Int?
+    @State private var canLoadMoreResumed = true
+    @State private var isLoadingMoreResumed = false
 
     private let apiService = APIService()
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "FeedView")
@@ -130,11 +156,21 @@ struct FeedView: View {
                         items: $items,
                         selectedIndex: index,
                         playerManager: playerManager,
-                        loadMoreAction: loadMoreItems
+                        loadMoreAction: loadMoreItems,
+                        onItemShown: { appSettings.recordLastViewedPost(id: $0.id) }
                     )
                 } else {
                     Text("Fehler: Item nicht im aktuellen Feed gefunden.")
                 }
+            }
+            .navigationDestination(for: ResumedFeedDestination.self) { _ in
+                PagedDetailView(
+                    items: $resumedItems,
+                    selectedIndex: 0,
+                    playerManager: playerManager,
+                    loadMoreAction: loadMoreResumedItems,
+                    onItemShown: { appSettings.recordLastViewedPost(id: $0.id) }
+                )
             }
             .onChange(of: appSettings.feedType) { _, _ in triggerRefreshTask() }
             .task {
@@ -145,6 +181,7 @@ struct FeedView: View {
                      try? await Task.sleep(for: initialLoadDelay)
                      guard !Task.isCancelled else { return }
                      await refreshItems()
+                     await resumeLastPostIfNeeded()
                  }
              }
             .onDisappear {
@@ -433,6 +470,61 @@ struct FeedView: View {
         }
     }
     
+    // MARK: - Resume Last Post
+
+    @MainActor
+    private func resumeLastPostIfNeeded() async {
+        guard !Task.isCancelled, let post = appSettings.postToResume else { return }
+        appSettings.postToResume = nil
+
+        let feedType = appSettings.feedType
+        guard post.feedType == feedType.rawValue, appSettings.hasActiveContentFilter, navigationPath.isEmpty else { return }
+
+        if let item = items.first(where: { $0.id == post.id }) {
+            navigationPath.append(item)
+            return
+        }
+
+        do {
+            let flags = appSettings.apiFlags
+            // The API may return items outside the requested flags, so respect the current filter here.
+            guard let item = try await apiService.fetchItem(id: post.id, flags: flags), item.flags & flags != 0 else {
+                FeedView.logger.info("Last viewed post \(post.id) is unavailable or hidden by the current filter.")
+                return
+            }
+            // Don't interrupt the user if they already moved on while the post was loading.
+            guard !Task.isCancelled, navigationPath.isEmpty, appSettings.feedType == feedType else { return }
+
+            resumedItems = [item]
+            resumedNextOlderThanId = feedType == .promoted ? item.promoted ?? item.id : item.id
+            canLoadMoreResumed = true
+            navigationPath.append(ResumedFeedDestination())
+            await loadMoreResumedItems()
+        } catch {
+            FeedView.logger.error("Failed to reopen last viewed post \(post.id): \(error.localizedDescription)")
+        }
+    }
+
+    @MainActor
+    private func loadMoreResumedItems() async {
+        guard !isLoadingMoreResumed && canLoadMoreResumed && appSettings.hasActiveContentFilter else { return }
+        isLoadingMoreResumed = true
+        defer { isLoadingMoreResumed = false }
+
+        // Not bound to the caller's task: opening the detail view can cancel the feed's own task.
+        let task = Task {
+            try await findUnseenItems(startingFrom: resumedNextOlderThanId, excludingItemIDs: Set(resumedItems.map(\.id)))
+        }
+        do {
+            let result = try await task.value
+            resumedItems.append(contentsOf: result.items)
+            resumedNextOlderThanId = result.nextOlderThanId
+            canLoadMoreResumed = !result.apiReachedEnd
+        } catch {
+            FeedView.logger.error("Failed to load posts after the reopened post: \(error.localizedDescription)")
+        }
+    }
+
     // --- OPTIMIERUNG: Die ausgelagerte, zentrale Ladelogik ---
     private struct FetchResult {
         let items: [Item]
