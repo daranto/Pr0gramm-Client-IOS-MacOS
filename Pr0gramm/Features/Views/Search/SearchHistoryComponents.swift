@@ -87,6 +87,7 @@ struct SearchHistoryRow: View {
                 onDelete()
             } label: {
                 Image(systemName: "xmark")
+                    .accessibilityLabel("Aus dem Verlauf löschen")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 20, height: 20)

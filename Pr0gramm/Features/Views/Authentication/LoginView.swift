@@ -35,6 +35,7 @@ struct LoginView: View {
                             Image(systemName: isPasswordVisible ? "eye.slash.fill" : "eye.fill")
                                 .foregroundColor(.secondary)
                         }
+                        .accessibilityLabel(isPasswordVisible ? "Passwort verbergen" : "Passwort anzeigen")
                     }
                 }
 

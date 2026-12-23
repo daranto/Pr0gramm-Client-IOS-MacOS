@@ -22,6 +22,8 @@ final class VideoPlayerManager {
     // MARK: - Player State
     private(set) var player: AVPlayer? = nil
     private(set) var playerItemID: Int? = nil
+    /// Set while data saving holds back this video until the user starts it.
+    private(set) var itemWaitingForManualStart: Item? = nil
 
     // MARK: - Subtitle State
     private(set) var subtitleCues: [SubtitleCue] = []
@@ -207,7 +209,7 @@ final class VideoPlayerManager {
     /// Cleans up any previously active player. Reads transientSessionMuteState first, then isVideoMuted.
     /// Also fetches and parses subtitles based on AppSettings.subtitleActivationMode.
     @MainActor
-    func setupPlayerIfNeeded(for item: Item, isFullscreen: Bool, forceReload: Bool = false, isSheetPlayer: Bool = false) {
+    func setupPlayerIfNeeded(for item: Item, isFullscreen: Bool, forceReload: Bool = false, isSheetPlayer: Bool = false, isStartedByUser: Bool = false) {
         guard let settings = self.settings else {
             VideoPlayerManager.logger.error("[Manager] Cannot setup player: AppSettings not configured.")
             return
@@ -232,6 +234,7 @@ final class VideoPlayerManager {
         self.subtitleError = nil
         self.subtitleFetchTask?.cancel()
         self.subtitleFetchTask = nil
+        let hadPendingPlayback = shouldAutoplayWhenReady || playCommandFromViewPending
         self.shouldAutoplayWhenReady = false
         self.playCommandFromViewPending = false
 
@@ -263,6 +266,11 @@ final class VideoPlayerManager {
                 existingPlayer.isMuted = targetMuteState
             }
 
+            // The player is still loading: keep the request to start it once it is ready.
+            if !isFullscreen, existingPlayer.currentItem?.status != .readyToPlay {
+                shouldAutoplayWhenReady = hadPendingPlayback
+            }
+
             if !isFullscreen {
                 VideoPlayerManager.logger.trace("[Manager] Existing player for \(item.id). Play state will be managed by view's isActive via requestPlay.")
             } else { // isFullscreen
@@ -273,6 +281,15 @@ final class VideoPlayerManager {
                 await updateSubtitleStateForCurrentItem()
             }
             
+            return
+        }
+
+        // Without a player, not a single byte of the video is loaded.
+        if settings.isDataSaverActive, !isStartedByUser, !forceReload, !isFullscreen {
+            VideoPlayerManager.logger.info("[Manager] Data saver holds back video \(item.id).")
+            cleanupPlayer()
+            playerItemID = nil
+            itemWaitingForManualStart = item
             return
         }
 
@@ -358,6 +375,8 @@ final class VideoPlayerManager {
         self.playerItemStatusObserver = playerItem.observe(\.status, options: [.new, .initial]) { [weak self, weak player, weakPlayerItem = playerItem, itemForObserver = item] capturedItem, change in
             guard let strongSelf = self, let player = player, capturedItem == weakPlayerItem else { return }
             Task { @MainActor in
+                // This runs a moment later, when another post may already be active.
+                guard strongSelf.player === player, player.currentItem === capturedItem else { return }
                 switch capturedItem.status {
                 case .readyToPlay:
                     VideoPlayerManager.logger.info("[Manager] PlayerItem for item \(itemForObserver.id) is now readyToPlay.")
@@ -396,6 +415,7 @@ final class VideoPlayerManager {
         self.playerItemErrorObserver = playerItem.observe(\.error, options: [.new]) { [weak self, itemForObserver = item] itemWithError, _ in
             guard let strongSelf = self, let error = itemWithError.error else { return }
             Task { @MainActor in
+                guard strongSelf.player?.currentItem === itemWithError else { return }
                 VideoPlayerManager.logger.error("[Manager] Observed an error on playerItem for item \(itemForObserver.id): \(error.localizedDescription)")
                 strongSelf.handlePlayerFailure(for: itemForObserver, error: error)
             }
@@ -627,8 +647,16 @@ final class VideoPlayerManager {
     }
 
 
+    /// Loads and plays the video that data saving has held back.
+    @MainActor
+    func startWaitingVideo() {
+        guard let item = itemWaitingForManualStart else { return }
+        setupPlayerIfNeeded(for: item, isFullscreen: false, isStartedByUser: true)
+    }
+
     @MainActor
     func cleanupPlayer() {
+        itemWaitingForManualStart = nil
         let cleanupItemID = self.playerItemID ?? -1
         let hadPlayer = self.player != nil
         let hadSubtitleTask = self.subtitleFetchTask != nil

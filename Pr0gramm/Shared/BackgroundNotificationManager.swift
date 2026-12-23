@@ -161,6 +161,7 @@ class BackgroundNotificationManager {
                 addToDebugLog("BGTask: User NOT logged in. Task considered successful (no API error).")
                 await self.setApplicationBadgeNumber(0)
                 await self.saveLastNotifiedTotalCount(0)
+                WidgetSharedState.setUnreadCount(nil)
                 self.resetBackgroundFetchFailureCountInternal()
                 task.setTaskCompleted(success: true)
                 Self.logger.info("Background task \(self.taskIdentifier) completed (user not logged in).")
@@ -311,6 +312,7 @@ class BackgroundNotificationManager {
     }
 
     private func setApplicationBadgeNumber(_ number: Int) async {
+        WidgetSharedState.setUnreadCount(number)
         if #available(iOS 16.0, *) {
             do {
                 try await UNUserNotificationCenter.current().setBadgeCount(number)

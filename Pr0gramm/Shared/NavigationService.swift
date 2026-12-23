@@ -19,6 +19,14 @@ final class NavigationService {
     /// The `SearchView` observes this property to automatically initiate a search when the tag is set and the Search tab becomes active.
     var pendingSearchTag: String? = nil
 
+    /// Set when a widget asks for the inbox. `ProfileView` opens it and resets the flag.
+    var isInboxRequested = false
+
+    func requestInbox() {
+        isInboxRequested = true
+        selectedTab = .profile
+    }
+
     /// Call this method to switch to the Search tab and initiate a search for the given tag.
     /// - Parameter tag: The tag string to search for.
     func requestSearch(tag: String) {

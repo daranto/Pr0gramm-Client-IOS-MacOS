@@ -211,6 +211,7 @@ struct UserFollowListView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
+                        .accessibilityLabel("Weitere Aktionen")
                         .font(.title2)
                         .foregroundColor(settings.accentColorChoice.swiftUIColor)
                         .frame(width: 44, height: 44)

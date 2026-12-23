@@ -41,6 +41,7 @@ fileprivate struct UnlimitedVotableTagView: View {
                         .foregroundColor(currentVote == -1 ? .red : .white.opacity(0.7))
                 }
                 .buttonStyle(.plain)
+                .voteAccessibility("Tag \(tag.tag) schlechter bewerten", isActive: currentVote == -1)
                 .disabled(isVoting)
             }
 
@@ -78,6 +79,7 @@ fileprivate struct UnlimitedVotableTagView: View {
                         .foregroundColor(currentVote == 1 ? .green : .white.opacity(0.7))
                 }
                 .buttonStyle(.plain)
+                .voteAccessibility("Tag \(tag.tag) besser bewerten", isActive: currentVote == 1)
                 .disabled(isVoting)
             }
         }
@@ -334,6 +336,8 @@ struct UnlimitedFeedItemView: View {
                      horizontalSizeClass: nil
                  )
                  .id("video_\(item.id)")
+             } else if isActive, playerManager.itemWaitingForManualStart?.id == item.id {
+                 ManualVideoStartView(item: item) { playerManager.startWaitingVideo() }
              } else {
                  KFImage(item.thumbnailUrl)
                      .resizable()
@@ -409,6 +413,7 @@ struct UnlimitedFeedItemView: View {
                                 onShowAddTagSheet()
                             } label: {
                                 Image(systemName: "plus.circle.fill")
+                                    .accessibilityLabel("Tags hinzufügen")
                                     .font(.callout)
                                     .foregroundColor(.white.opacity(0.8))
                                     .padding(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
@@ -431,6 +436,7 @@ struct UnlimitedFeedItemView: View {
                         onShowAddTagSheet()
                     } label: {
                         Image(systemName: "plus.circle.fill")
+                            .accessibilityLabel("Tags hinzufügen")
                             .font(.callout)
                             .foregroundColor(.white.opacity(0.8))
                             .padding(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
@@ -465,6 +471,7 @@ struct UnlimitedFeedItemView: View {
                                                  itemData.currentVote == 1 ? Color.green : Color.white.opacity(0.7))
                         }
                         .disabled(!authService.isLoggedIn || (authService.isVoting[item.id] ?? false))
+                        .voteAccessibility("Plus geben", isActive: itemData.currentVote == 1)
                     } else {
                         ProgressView().tint(.white).scaleEffect(1.2)
                             .frame(width: 28, height: 28)
@@ -474,6 +481,7 @@ struct UnlimitedFeedItemView: View {
                         .font(.callout.weight(.medium))
                         .foregroundColor(.white)
                         .shadow(radius: 1)
+                        .accessibilityLabel("\(item.up - item.down) Benis")
 
                     if !(authService.isVoting[item.id] ?? false) {
                         Button(action: onDownvoteItem) {
@@ -484,6 +492,7 @@ struct UnlimitedFeedItemView: View {
                                                  itemData.currentVote == -1 ? Color.red : Color.white.opacity(0.7))
                         }
                         .disabled(!authService.isLoggedIn || (authService.isVoting[item.id] ?? false))
+                        .voteAccessibility("Minus geben", isActive: itemData.currentVote == -1)
                     }
                 }
                 .padding(.vertical, 10)
@@ -509,6 +518,9 @@ struct UnlimitedFeedItemView: View {
                     .clipShape(Circle())
                 }
                 .disabled(isProcessingFavorite || !authService.isLoggedIn)
+                .accessibilityLabel("Favorit")
+                .accessibilityAddTraits(itemData.isFavorited ? .isSelected : [])
+                .accessibilityAction(named: "Sammlung wählen", onShowCollectionSelection)
                 .highPriorityGesture(
                     LongPressGesture(minimumDuration: 0.5)
                         .onEnded { _ in
@@ -524,6 +536,7 @@ struct UnlimitedFeedItemView: View {
                     showingCommentsSheet = true
                 } label: {
                     Image(systemName: "message")
+                        .accessibilityLabel("Kommentare")
                         .font(.title2)
                         .foregroundColor(.white)
                         .frame(width: 50, height: 50)
@@ -536,6 +549,7 @@ struct UnlimitedFeedItemView: View {
                     onShareTapped()
                 } label: {
                     Image(systemName: "arrowshape.turn.up.right")
+                        .accessibilityLabel("Teilen")
                         .font(.title2)
                         .foregroundColor(.white)
                         .frame(width: 50, height: 50)

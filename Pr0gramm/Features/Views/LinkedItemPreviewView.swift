@@ -37,6 +37,15 @@ struct LinkedItemPreviewView: View {
 
     // MARK: - Body
     var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle("Vorschau")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        .tint(settings.accentColorChoice.swiftUIColor)
+    }
+
+    private var content: some View {
         Group {
             if isLoading {
                 ProgressView("Lade Vorschau für \(itemID)...")
@@ -79,11 +88,6 @@ struct LinkedItemPreviewView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .padding(.top)
-
-                    Button("Abbrechen") {
-                        dismiss()
-                    }
-                    .buttonStyle(.borderless)
                 }
                 .padding(30)
             } else if let item = fetchedItem {
@@ -101,10 +105,20 @@ struct LinkedItemPreviewView: View {
                      .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .toolbar {
+            // The loaded post brings its own button.
+            if !isShowingPost {
+                SheetDoneButton { dismiss() }
+            }
+        }
         .task {
              playerManager.configure(settings: settings)
              await loadItem()
          }
+    }
+
+    private var isShowingPost: Bool {
+        !isLoading && errorMessage == nil && !isFilterMismatch && fetchedItem != nil
     }
 
     // MARK: - Data Loading
