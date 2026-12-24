@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+/// Selectable comment text.
+///
+/// Uses TextKit 1 on purpose: with TextKit 2, wrapped lines were sometimes left blank on
+/// devices although the view was tall enough. Sizes are measured apart from the visible
+/// view, because SwiftUI tries several widths and must not change what is on screen.
 struct CommentTextView: UIViewRepresentable {
     let attributedText: AttributedString
 
@@ -11,12 +16,11 @@ struct CommentTextView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let textView = UITextView()
+        let textView = UITextView(usingTextLayoutManager: false)
         textView.backgroundColor = .clear
         textView.isEditable = false
         textView.isScrollEnabled = false
         textView.isSelectable = true
-        textView.adjustsFontForContentSizeCategory = true
         textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.widthTracksTextView = true
@@ -44,10 +48,19 @@ struct CommentTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView textView: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
 
-        let size = textView.sizeThatFits(
-            CGSize(width: width, height: .greatestFiniteMagnitude)
-        )
-        return CGSize(width: width, height: ceil(size.height))
+        return CGSize(width: width, height: Self.height(of: displayText(for: textView), width: width))
+    }
+
+    static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
+        let storage = NSTextStorage(attributedString: text)
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = .byWordWrapping
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.ensureLayout(for: container)
+        return ceil(layoutManager.usedRect(for: container).maxY)
     }
 
     private func displayText(for textView: UITextView) -> NSAttributedString {

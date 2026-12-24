@@ -21,6 +21,7 @@ struct CommentView: View {
     let onDownvoteComment: () -> Void
 
     @Environment(AuthService.self) var authService
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     fileprivate static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "CommentView")
 
     @State private var isHighlighted: Bool = false
@@ -39,6 +40,8 @@ struct CommentView: View {
     }
 
     private var attributedCommentContent: AttributedString {
+        // The UIFont below follows the text size setting only when this is evaluated again.
+        _ = dynamicTypeSize
         var attributedString = MessageTextFormatter.attributedString(for: comment.content)
         let baseUIFont = UIFont.uiFont(from: UIConstants.footnoteFont)
         attributedString.font = baseUIFont
